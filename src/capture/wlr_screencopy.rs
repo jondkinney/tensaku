@@ -2,11 +2,11 @@ use anyhow::{Context, Result, anyhow, bail};
 use relm4::gtk::gdk_pixbuf::{Colorspace, Pixbuf};
 use relm4::gtk::glib::Bytes;
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
-use smithay_client_toolkit::shm::slot::SlotPool;
+use smithay_client_toolkit::shm::raw::RawPool;
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_registry, delegate_shm, registry_handlers};
 use wayland_client::globals::registry_queue_init;
-use wayland_client::protocol::{wl_output, wl_shm};
+use wayland_client::protocol::{wl_buffer, wl_output, wl_shm};
 use wayland_client::{Connection, Dispatch, QueueHandle};
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1, zwlr_screencopy_manager_v1,
@@ -106,19 +106,22 @@ pub fn capture(region: Option<Rect>, output_name: Option<&str>) -> Result<Pixbuf
         .shm_buffer_info
         .ok_or_else(|| anyhow!("compositor did not announce an SHM buffer"))?;
 
-    // Allocate an SHM buffer of the announced size and submit it.
+    // Allocate an SHM buffer of the exact announced size and submit it.
+    // RawPool avoids SlotPool's 64-byte slot alignment padding/resizing,
+    // which compositors like Niri reject in wlr-screencopy with `invalid buffer`.
     let pool_size = (info.stride as usize) * (info.height as usize);
-    let mut pool = SlotPool::new(pool_size, &state.shm).context("failed to create SHM pool")?;
-    let (buffer, _canvas) = pool
-        .create_buffer(
-            info.width as i32,
-            info.height as i32,
-            info.stride as i32,
-            info.format,
-        )
-        .context("failed to allocate SHM buffer")?;
+    let mut pool = RawPool::new(pool_size, &state.shm).context("failed to create SHM pool")?;
+    let buffer = pool.create_buffer(
+        0,
+        info.width as i32,
+        info.height as i32,
+        info.stride as i32,
+        info.format,
+        (),
+        &qh,
+    );
 
-    frame.copy(buffer.wl_buffer());
+    frame.copy(&buffer);
 
     while !state.ready && !state.failed {
         event_queue
@@ -132,15 +135,11 @@ pub fn capture(region: Option<Rect>, output_name: Option<&str>) -> Result<Pixbuf
         );
     }
 
-    // Read the pixels back from the pool. canvas() borrows mutably; that's fine,
-    // we've already received the Ready event so the buffer is fully written.
-    let canvas = buffer
-        .canvas(&mut pool)
-        .ok_or_else(|| anyhow!("pool canvas unavailable"))?;
+    // Read the pixels back from the pool now that Ready has been received.
+    let pixbuf = to_pixbuf(&pool.mmap()[..pool_size], &info)?;
 
-    let pixbuf = to_pixbuf(canvas, &info)?;
-
-    // Cleanup. The frame, buffer, and pool are dropped here.
+    // Cleanup.
+    buffer.destroy();
     frame.destroy();
 
     Ok(pixbuf)
@@ -192,6 +191,18 @@ fn to_pixbuf(canvas: &[u8], info: &ShmBufferInfo) -> Result<Pixbuf> {
 }
 
 // ---- wayland dispatch glue ----
+
+impl Dispatch<wl_buffer::WlBuffer, ()> for CaptureState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &wl_buffer::WlBuffer,
+        _event: wl_buffer::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
 
 impl Dispatch<zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1, ()> for CaptureState {
     fn event(
