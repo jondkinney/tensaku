@@ -1570,3 +1570,205 @@ mod tests {
         assert!(new.contains(r#"o.bind("SUPER + W", "Close", "close")"#));
     }
 }
+
+/// The `tensaku-edit` script itself, run for real against a stand-in
+/// `tensaku` that reports the arguments it was given.
+#[cfg(test)]
+mod edit_wrapper_tests {
+    use super::{WRAPPER, install_script};
+    use clap::Parser;
+    use tensaku_cli::command_line::CommandLine;
+
+    const DEFAULTS: [&str; 5] = [
+        "--actions-on-enter",
+        "save-to-clipboard",
+        "--save-after-copy",
+        "--copy-command",
+        "wl-copy",
+    ];
+
+    /// What `tensaku-edit ARGS…` hands to `tensaku`.
+    fn passes(args: &[&str]) -> Vec<String> {
+        let root = std::env::temp_dir().join(format!(
+            "tensaku-edit-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let wrapper = install_script(&root.join("tensaku-edit"), WRAPPER).unwrap();
+        install_script(
+            &root.join("tensaku"),
+            "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done\n",
+        )
+        .unwrap();
+        let path = std::env::join_paths(std::iter::once(root.clone()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+        ))
+        .unwrap();
+        let output = std::process::Command::new("bash")
+            .arg(&wrapper)
+            .args(args)
+            .env("PATH", path)
+            .output()
+            .expect("run tensaku-edit with bash");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(
+            output.status.success(),
+            "tensaku-edit {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The wrapper's own defaults, for an image saved back over itself.
+    fn defaults_for(image: &str) -> Vec<String> {
+        let mut out = vec!["--output-filename".to_string(), image.to_string()];
+        out.extend(DEFAULTS.iter().map(|s| s.to_string()));
+        out
+    }
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Tensaku's real parser has to accept what the wrapper produces.
+    fn parsed(passed: &[String]) -> CommandLine {
+        CommandLine::try_parse_from(std::iter::once("tensaku".to_string()).chain(passed.to_vec()))
+            .unwrap_or_else(|error| panic!("tensaku rejects {passed:?}: {error}"))
+    }
+
+    /// The one form Omarchy uses must stay exactly as it was.
+    #[test]
+    fn a_bare_image_gets_the_in_place_defaults() {
+        let passed = passes(&["/tmp/shot.png"]);
+        let mut expected = strings(&["--filename", "/tmp/shot.png"]);
+        expected.extend(defaults_for("/tmp/shot.png"));
+        assert_eq!(passed, expected);
+        let cli = parsed(&passed);
+        assert_eq!(cli.filename.as_deref(), Some("/tmp/shot.png"));
+        assert_eq!(cli.output_filename.as_deref(), Some("/tmp/shot.png"));
+    }
+
+    #[test]
+    fn a_bare_image_keeps_its_spaces() {
+        let passed = passes(&["/tmp/my shot.png"]);
+        assert_eq!(
+            parsed(&passed).filename.as_deref(),
+            Some("/tmp/my shot.png")
+        );
+        assert_eq!(
+            parsed(&passed).output_filename.as_deref(),
+            Some("/tmp/my shot.png")
+        );
+    }
+
+    /// The three commands from the report: `--filename` with another
+    /// option, in either order.
+    #[test]
+    fn filename_is_honored_beside_other_options() {
+        for args in [
+            vec!["--filename", "/tmp/test.png", "--auto-copy"],
+            vec!["--auto-copy", "--filename", "/tmp/test.png"],
+            vec![
+                "--filename",
+                "/tmp/test.png",
+                "--actions-on-escape",
+                "save-to-clipboard,exit",
+            ],
+        ] {
+            let passed = passes(&args);
+            let mut expected = defaults_for("/tmp/test.png");
+            expected.extend(strings(&args));
+            assert_eq!(passed, expected, "tensaku-edit {args:?}");
+            let cli = parsed(&passed);
+            assert_eq!(cli.filename.as_deref(), Some("/tmp/test.png"));
+            assert_eq!(cli.output_filename.as_deref(), Some("/tmp/test.png"));
+        }
+        assert!(parsed(&passes(&["--filename", "/tmp/test.png", "--auto-copy"])).auto_copy);
+    }
+
+    #[test]
+    fn every_spelling_of_the_image_option_is_found() {
+        for args in [
+            vec!["-f", "/tmp/a.png", "--auto-copy"],
+            vec!["--filename=/tmp/a.png", "--auto-copy"],
+            vec!["-f/tmp/a.png", "--auto-copy"],
+            vec!["-f=/tmp/a.png", "--auto-copy"],
+        ] {
+            let cli = parsed(&passes(&args));
+            assert_eq!(cli.filename.as_deref(), Some("/tmp/a.png"), "{args:?}");
+            assert_eq!(
+                cli.output_filename.as_deref(),
+                Some("/tmp/a.png"),
+                "{args:?}"
+            );
+        }
+    }
+
+    /// Options after a bare image used to be dropped without a word.
+    #[test]
+    fn options_after_a_bare_image_are_passed_on() {
+        let passed = passes(&["/tmp/shot.png", "--auto-copy", "--early-exit"]);
+        let mut expected = strings(&["--filename", "/tmp/shot.png"]);
+        expected.extend(defaults_for("/tmp/shot.png"));
+        expected.extend(strings(&["--auto-copy", "--early-exit"]));
+        assert_eq!(passed, expected);
+        let cli = parsed(&passed);
+        assert!(cli.auto_copy && cli.early_exit);
+    }
+
+    /// An option given by hand replaces the wrapper's default for it;
+    /// passing both would be a duplicate Tensaku refuses.
+    #[test]
+    fn an_explicit_option_replaces_its_default() {
+        let args = [
+            "/tmp/shot.png",
+            "--actions-on-enter",
+            "save-to-file",
+            "-o",
+            "/tmp/out.png",
+            "--copy-command",
+            "xclip",
+            "--save-after-copy",
+        ];
+        let passed = passes(&args);
+        let mut expected = strings(&["--filename", "/tmp/shot.png"]);
+        expected.extend(strings(&args[1..]));
+        assert_eq!(passed, expected);
+        assert_eq!(
+            parsed(&passed).output_filename.as_deref(),
+            Some("/tmp/out.png")
+        );
+
+        for output in [
+            vec!["--output-filename", "/tmp/out.png"],
+            vec!["--output-filename=/tmp/out.png"],
+            vec!["-o/tmp/out.png"],
+        ] {
+            let mut args = vec!["--filename", "/tmp/shot.png"];
+            args.extend(output);
+            let cli = parsed(&passes(&args));
+            assert_eq!(cli.output_filename.as_deref(), Some("/tmp/out.png"));
+        }
+    }
+
+    /// With no image to save back over, the wrapper adds nothing.
+    #[test]
+    fn a_command_line_without_an_image_is_passed_as_it_is() {
+        for args in [
+            vec![],
+            vec!["--help"],
+            vec!["--doctor"],
+            vec!["--capture"],
+            vec!["-"],
+            vec!["--filename", "-", "--auto-copy"],
+            vec!["--", "-odd-name.png"],
+        ] {
+            assert_eq!(passes(&args), strings(&args), "tensaku-edit {args:?}");
+        }
+    }
+}

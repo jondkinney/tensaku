@@ -519,6 +519,16 @@ ships the float + center window rules Tensaku needs. The Tensaku package
 provides the `tensaku-edit` adapter that translates Omarchy's positional
 image path into Tensaku's command-line flags.
 
+`tensaku-edit IMAGE` opens the image for editing in place: Enter copies the
+result and saves it back over the file. Any other Tensaku option can be given
+with it, after the image or around `--filename IMAGE`, and one that sets the
+same thing as a default replaces that default:
+
+```sh
+tensaku-edit shot.png --actions-on-escape save-to-clipboard,exit
+tensaku-edit --filename shot.png --output-filename annotated.png
+```
+
 `OMARCHY_SCREENSHOT_EDITOR` remains an optional user override; leaving it
 unset uses Omarchy's Tensaku default. The `--install-omarchy-wrapper` and
 `--wire-omarchy` commands remain available for manual installs and older or
@@ -569,6 +579,11 @@ it is yours again from then on. In either mode, moving the pointer out of the
 selection pauses the capture — sampling and auto-scrolling hold until you move
 it back inside, so reaching for **Cancel**/**Done** or pausing to do something
 else never captures or scrolls anything you didn't ask for.
+While the pointer is outside the selection, and once the capture has reached
+the end or stopped, `Enter` finishes like **Done** and `Esc` cancels. With the
+pointer over the page those keys belong to the page, the same as before a
+capture starts. (Outside Hyprland the overlay cannot tell where the pointer
+is, so the keys work once the capture has reached the end or stopped.)
 After manual content stops changing for two seconds, the capture pill shakes
 and highlights **Done** as a cue; scrolling again clears and rearms it.
 Duplicate frames are ignored. When similar-looking rows make an automatic

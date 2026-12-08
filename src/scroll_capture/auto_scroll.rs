@@ -577,7 +577,9 @@ type VirtualPointerContext = (
 
 /// Create a virtual pointer mapped to the output named `output_name`.
 ///
-/// `motion_absolute` coordinates are physical pixels of that output, so the
+/// `motion_absolute` coordinates are physical pixels of that output as it
+/// appears on the screen (a monitor turned to portrait is taller than wide,
+/// whatever its panel's own mode says), so the
 /// pointer must be bound to it (`create_virtual_pointer_with_output`, v2);
 /// an unbound pointer is mapped across the whole compositor layout, which
 /// lands warps on the wrong screen (or far off inside the right one) as soon
@@ -600,9 +602,9 @@ fn create_virtual_pointer(output_name: Option<&str>) -> Result<VirtualPointerCon
         registry_state: RegistryState::new(&globals),
         outputs,
     };
-    // Output names and modes provide the target and its absolute-pointer
-    // coordinate extent. Two roundtrips match the existing path and reliably
-    // receive wl_output.mode.
+    // Output names, modes, and transforms provide the target and its
+    // absolute-pointer coordinate extent. Two roundtrips match the existing
+    // path and reliably receive wl_output.mode and wl_output.geometry.
     event_queue
         .roundtrip(&mut state)
         .context("roundtrip 1 for wl_output info")?;
@@ -610,7 +612,11 @@ fn create_virtual_pointer(output_name: Option<&str>) -> Result<VirtualPointerCon
         .roundtrip(&mut state)
         .context("roundtrip 2 for wl_output info")?;
     let (output, info) = state.outputs.select(output_name)?;
-    let (screen_width, screen_height) = info.mode.context("wl_output did not report a mode")?;
+    // The compositor spreads these extents over the output as laid out, so
+    // a quarter-turned output needs its mode's width and height swapped.
+    let (screen_width, screen_height) = info
+        .upright_mode()
+        .context("wl_output did not report a mode")?;
     let pointer = if manager.version() >= 2 {
         manager.create_virtual_pointer_with_output(Some(&seat), Some(output), &qh, ())
     } else {

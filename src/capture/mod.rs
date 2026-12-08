@@ -1,6 +1,7 @@
 use anyhow::Result;
 use relm4::gtk::gdk_pixbuf::Pixbuf;
 
+pub mod orientation;
 pub mod outputs;
 pub mod wlr_screencopy;
 
