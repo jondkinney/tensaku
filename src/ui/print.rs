@@ -59,8 +59,25 @@ thread_local! {
     /// the GTK print dialog itself starts from scratch every time.
     static LAST_SETTINGS: RefCell<Option<PrintSettings>> = const { RefCell::new(None) };
     /// Same for the sheet — re-opening Print should not throw away the
-    /// paper and margins the user just set up.
-    static LAST_PAGE_SETUP: RefCell<Option<PageSetup>> = const { RefCell::new(None) };
+    /// paper and margin the user just set up. The margin is the one in
+    /// the panel, kept beside the page setup rather than written into
+    /// it: the setup's own margins are what `margin_after_page_setup`
+    /// reads a change of paper from.
+    static LAST_SHEET: RefCell<Option<(PageSetup, f64)>> = const { RefCell::new(None) };
+}
+
+/// Keep the sheet as it is now for the next time the dialog opens.
+fn remember_sheet(layout: &Layout) {
+    LAST_SHEET.with(|slot| *slot.borrow_mut() = Some((layout.page.copy(), layout.image.margin_mm)));
+}
+
+/// The page setup and margin last kept by `remember_sheet`, if any.
+fn remembered_sheet() -> Option<(PageSetup, f64)> {
+    LAST_SHEET.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|(page, margin_mm)| (page.copy(), *margin_mm))
+    })
 }
 
 /// How the image is sized against the printable area.
@@ -107,9 +124,11 @@ impl Fit {
 struct Placement {
     /// One margin on all four sides, in millimeters. `PageSetup`
     /// carries four, but a single spin button that means what it says
-    /// beats four defaults the preview would silently disagree with —
-    /// the page setup's largest side becomes the uniform value, so the
-    /// image never lands inside a margin the printer cannot reach.
+    /// beats four defaults the preview would silently disagree with.
+    /// It starts at the page setup's largest side, which keeps the
+    /// image clear of every margin that setup asks for; from there it
+    /// is the user's, and stays what they typed until a page setup
+    /// asks for something else (see `margin_after_page_setup`).
     margin_mm: f64,
     fit: Fit,
     /// 1.0 = the image at `REFERENCE_DPI`. Only read for `Fit::Custom`.
@@ -230,6 +249,22 @@ fn uniform_margin(page: &PageSetup) -> f64 {
     ]
     .into_iter()
     .fold(0.0, f64::max)
+}
+
+/// The margin to carry on with once Page Setup has returned.
+///
+/// `asked_before` and `asked_after` are the widest margin the page
+/// setup itself asked for going in and coming out. Cancelling hands
+/// back the setup it was given, and so does accepting it as it was; in
+/// both cases the margin typed in the panel stands. Only a setup that
+/// now asks for a different margin — other paper, usually — replaces
+/// it.
+fn margin_after_page_setup(typed: f64, asked_before: f64, asked_after: f64) -> f64 {
+    if (asked_after - asked_before).abs() < SPIN_EPSILON {
+        typed
+    } else {
+        asked_after
+    }
 }
 
 /// Paper is white, and print backends vary in how they handle an alpha
@@ -550,7 +585,7 @@ fn run_print(parent: &gtk::Window, layout: &Layout, image: &Pixbuf) -> bool {
     if let Some(settings) = operation.print_settings() {
         LAST_SETTINGS.with(|slot| *slot.borrow_mut() = Some(settings));
     }
-    LAST_PAGE_SETUP.with(|slot| *slot.borrow_mut() = Some(layout.page.copy()));
+    remember_sheet(layout);
 
     // Checked before the result: a page that could not be drawn cancels
     // the job, which on its own would read as the user backing out.
@@ -651,8 +686,7 @@ fn build(
     // Actual size and the readout are about the image the user has.
     let image_px = (f64::from(image.width()), f64::from(image.height()));
 
-    let remembered = LAST_PAGE_SETUP.with(|slot| slot.borrow().as_ref().map(PageSetup::copy));
-    let page = remembered.unwrap_or_else(|| {
+    let (page, margin_mm) = remembered_sheet().unwrap_or_else(|| {
         let setup = PageSetup::new();
         setup.set_paper_size_and_default_margins(&PaperSize::new(None));
         // A wide screenshot on portrait paper wastes half the sheet;
@@ -662,13 +696,14 @@ fn build(
         if image_px.0 > image_px.1 {
             setup.set_orientation(PageOrientation::Landscape);
         }
-        setup
+        let margin_mm = uniform_margin(&setup);
+        (setup, margin_mm)
     });
 
     let layout = Layout {
         page: page.clone(),
         image: Placement {
-            margin_mm: uniform_margin(&page),
+            margin_mm,
             fit: Fit::Page,
             scale: 1.0,
             rotate: false,
@@ -888,7 +923,11 @@ fn build(
                 gtk::print_run_page_setup_dialog(Some(&window), Some(&current), &settings);
             {
                 let mut layout = ui.layout.borrow_mut();
-                layout.image.margin_mm = uniform_margin(&updated);
+                layout.image.margin_mm = margin_after_page_setup(
+                    layout.image.margin_mm,
+                    uniform_margin(&current),
+                    uniform_margin(&updated),
+                );
                 layout.page = updated;
                 layout.clamp_offset();
             }
@@ -1418,6 +1457,50 @@ mod tests {
             !matches!(outcome, Ok(gtk::PrintOperationResult::Apply)),
             "an empty page counted as printed"
         );
+    }
+
+    #[test]
+    fn page_setup_replaces_the_typed_margin_only_when_it_asks_for_another() {
+        // Cancelled, or accepted as it was: the setup asks for what it
+        // asked for before, and the 3 mm typed in the panel stands.
+        assert_eq!(margin_after_page_setup(3.0, 14.224, 14.224), 3.0);
+        // The copy GTK hands back may differ in the last bits.
+        assert_eq!(margin_after_page_setup(3.0, 14.224, 14.224_000_1), 3.0);
+        // Nothing typed: the margin was the setup's own and stays so.
+        assert_eq!(margin_after_page_setup(14.224, 14.224, 14.224), 14.224);
+        // Other paper asking for another margin: that one takes over.
+        assert_eq!(margin_after_page_setup(3.0, 14.224, 6.35), 6.35);
+    }
+
+    /// The margin typed in the panel comes back with the sheet the next
+    /// time the dialog opens, rather than being reset to the page
+    /// setup's own.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored"]
+    fn the_typed_margin_is_remembered_with_the_sheet() {
+        gtk::init().expect("gtk init");
+        let image = Pixbuf::new(Colorspace::Rgb, false, 8, 400, 200).unwrap();
+        image.fill(0xd23a2aff);
+
+        let page = PageSetup::new();
+        page.set_paper_size_and_default_margins(&PaperSize::new(Some("iso_a5")));
+        remember_sheet(&Layout {
+            page,
+            image: Placement {
+                margin_mm: 3.0,
+                ..placement()
+            },
+        });
+
+        let (window, ui) = build(&image, None, || {}).expect("build the dialog");
+        {
+            let ui = ui.upgrade().expect("dialog state");
+            let layout = ui.layout.borrow();
+            assert_eq!(layout.image.margin_mm, 3.0);
+            assert_eq!(layout.page.paper_size().name(), "iso_a5");
+            assert!((ui.margin.value() - 3.0).abs() < SPIN_EPSILON);
+        }
+        window.destroy();
     }
 
     /// Closing the dialog has to free it — the window, its state, and
