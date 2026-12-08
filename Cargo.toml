@@ -45,7 +45,11 @@ hex_color = {version = "3", features = ["serde"]}
 chrono = "0.4.44"
 
 # opengl rendering backend
-femtovg = "0.25"
+# Held at exactly 0.25.0, the release the patched copy in vendor/femtovg is
+# made from (see [patch.crates-io] below). A crates.io build does not get
+# that patch, and with a looser requirement it would also move to a newer
+# 0.25.x that Tensaku has not been checked against.
+femtovg = "=0.25.0"
 libloading = "0.9"
 epoxy = "0.1.0"
 glow = "0.17.0"
