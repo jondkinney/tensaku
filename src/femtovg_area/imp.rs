@@ -33,6 +33,36 @@ use super::{CANVAS_PADDING_CSS, font_stack, set_font_stack};
 
 const TRANSPARENCY_SQUARE_SIZE: usize = 64;
 
+/// Font families probed (in order) to cover scripts the primary stack may
+/// not carry — currently Arabic. The first family fontconfig resolves is
+/// appended to the render font stack (see `build_text_context`), where
+/// femtovg's per-word fallback picks it up only for glyphs the earlier
+/// fonts are missing. Ordered sans-first so fallback Arabic matches the
+/// bundled Inter's look as closely as the system allows.
+const SCRIPT_FALLBACK_FAMILIES: &[&str] = &[
+    "Noto Sans Arabic",
+    "Noto Naskh Arabic",
+    "Noto Kufi Arabic",
+    "Amiri",
+    "DejaVu Sans",
+];
+
+/// The family fontconfig would load for `asked`: that family when it is
+/// installed, and otherwise the closest thing the system has.
+fn resolved_family(fontconfig: &Fontconfig, asked: &str) -> Option<String> {
+    let name = std::ffi::CString::new(asked).ok()?;
+    let mut pattern = fontconfig::Pattern::new(fontconfig);
+    pattern.add_string(fontconfig::FC_FAMILY, &name);
+    let matched = pattern.font_match();
+    matched.get_string(fontconfig::FC_FAMILY).map(str::to_owned)
+}
+
+/// Whether the family fontconfig resolved is the one that was asked for,
+/// rather than a stand-in for a family that is not installed.
+fn is_family(asked: &str, resolved: &str) -> bool {
+    asked.trim().eq_ignore_ascii_case(resolved.trim())
+}
+
 /// Lowest auto-fit zoom a vertical window resize will shrink the
 /// image to. Enforced two ways so it holds under any window manager:
 /// `apply_vertical_resize_floor` pins a minimum height on `outer_box`
@@ -1219,6 +1249,35 @@ impl FemtoVGArea {
                 Err(e) => {
                     eprintln!("Fallback font: {}", e);
                 }
+            }
+        }
+
+        // Script fallbacks: the primary/configured stack usually covers only
+        // Latin (the bundled Inter has no Arabic glyphs), which renders
+        // non-Latin annotation text as missing glyphs. femtovg falls back
+        // per-word across this whole stack (see its `find_font` in
+        // textlayout.rs), so appending one Arabic-capable face is enough for
+        // Arabic/Persian/Urdu annotation text to shape and render. Configured
+        // families keep priority — these are only probed when nothing
+        // user-selected already covers the script. First fontconfig hit wins.
+        for family in SCRIPT_FALLBACK_FAMILIES {
+            // Fontconfig never says "not installed": asked for a missing
+            // family, it hands back the system's default font. Taking that
+            // as a hit ended the search on a face with no Arabic in it,
+            // even with a family further down the list installed.
+            let installed = fontconfig
+                .as_ref()
+                .and_then(|fc| resolved_family(fc, family))
+                .is_some_and(|resolved| is_family(family, &resolved));
+            if !installed {
+                continue;
+            }
+            // Silently skip families that are already loaded — unlike the
+            // user-configured loops above, a miss here is expected on
+            // systems without that font, not a configuration problem.
+            if let Ok(id) = load_font(family, None) {
+                loaded_fonts.push(id);
+                break;
             }
         }
 
@@ -4107,7 +4166,18 @@ impl FemtoVgAreaMut {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pixbuf, Vec2D, resize_pixbuf_to_rect, tile_ranges};
+    use super::{Pixbuf, Vec2D, is_family, resize_pixbuf_to_rect, tile_ranges};
+
+    #[test]
+    fn a_stand_in_font_is_not_the_family_that_was_asked_for() {
+        // What fontconfig answers for a family that is not installed.
+        assert!(!is_family("Amiri", "Liberation Sans"));
+        assert!(!is_family("Noto Sans Arabic", "Noto Sans"));
+
+        assert!(is_family("Noto Sans Arabic", "Noto Sans Arabic"));
+        assert!(is_family("noto sans arabic", "Noto Sans Arabic"));
+        assert!(is_family("DejaVu Sans", " DejaVu Sans "));
+    }
 
     #[test]
     #[ignore = "Requires a GTK display and OpenGL"]

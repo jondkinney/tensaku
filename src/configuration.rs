@@ -393,6 +393,9 @@ pub enum Action {
     SaveToFile,
     SaveToFileAs,
     CopyFilepathToClipboard,
+    /// Open the print preview, where the image is placed on a sheet
+    /// before the system print dialog takes over. See `crate::ui::print`.
+    Print,
     Exit,
 }
 
@@ -403,6 +406,7 @@ impl From<CommandLineAction> for Action {
             CommandLineAction::SaveToFile => Self::SaveToFile,
             CommandLineAction::SaveToFileAs => Self::SaveToFileAs,
             CommandLineAction::CopyFilepathToClipboard => Self::CopyFilepathToClipboard,
+            CommandLineAction::Print => Self::Print,
             CommandLineAction::Exit => Self::Exit,
         }
     }
@@ -1859,6 +1863,42 @@ mod tests {
         assert!(config.hide_default_palette());
         assert!(config.sticky_session_defaults());
         assert!(!config.resize_window_to_content_on_crop());
+    }
+
+    #[test]
+    fn print_is_an_action_in_the_config_file_and_on_the_command_line() {
+        let file = "[general]\n\
+                    actions-on-enter = [\"print\", \"exit\"]\n\
+                    actions-on-escape = [\"print\"]\n\
+                    actions-on-right-click = [\"save-to-file\", \"print\"]\n";
+        let mut from_file = Configuration::default();
+        from_file.merge(Some(parsed_config(file)), command_line(&[]));
+
+        // The same chains spelled the same way on the command line,
+        // over a file that says something else.
+        let mut from_cli = Configuration::default();
+        from_cli.merge(
+            Some(parsed_config(
+                "[general]\nactions-on-enter = [\"save-to-clipboard\"]\n",
+            )),
+            command_line(&[
+                "--actions-on-enter",
+                "print,exit",
+                "--actions-on-escape",
+                "print",
+                "--actions-on-right-click",
+                "save-to-file,print",
+            ]),
+        );
+
+        for config in [from_file, from_cli] {
+            assert_eq!(config.actions_on_enter(), [Action::Print, Action::Exit]);
+            assert_eq!(config.actions_on_escape(), [Action::Print]);
+            assert_eq!(
+                config.actions_on_right_click(),
+                [Action::SaveToFile, Action::Print]
+            );
+        }
     }
 
     #[test]

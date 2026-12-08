@@ -1134,6 +1134,15 @@ impl SketchBoard {
                         }
                     }
                 }
+                /* Print finishes in its own window, so like SaveToFileAs below it hands the
+                rest of the chain to a callback instead of letting it run under the preview */
+                Action::Print => {
+                    if let Some(pix_buf) = pix_buf {
+                        let followup_actions: Vec<Action> = iter.collect();
+                        self.handle_print(pix_buf, sender, followup_actions);
+                    }
+                    return;
+                }
                 Action::SaveToFile => {
                     if let Some(ref pix_buf) = pix_buf {
                         if !self.handle_save(pix_buf) {
@@ -1182,7 +1191,11 @@ impl SketchBoard {
         let needs_pixbuf = actions.iter().any(|action| {
             matches!(
                 action,
-                Action::SaveToClipboard | Action::SaveToFile | Action::SaveToFileAs | Action::Pin
+                Action::SaveToClipboard
+                    | Action::SaveToFile
+                    | Action::SaveToFileAs
+                    | Action::Pin
+                    | Action::Print
             )
         });
 
@@ -1524,6 +1537,31 @@ impl SketchBoard {
                     ));
                 }
                 return;
+            }
+        });
+    }
+
+    /// Open the print preview and run `followup_actions` once the image
+    /// has been printed. Closing the preview without printing drops them,
+    /// the same as cancelling Save As does: in `["print", "exit"]` the
+    /// exit belongs to a finished print, not to a cancelled one.
+    fn handle_print(
+        &self,
+        pixbuf: Pixbuf,
+        sender: ComponentSender<Self>,
+        followup_actions: Vec<Action>,
+    ) {
+        let parent = self.renderer.toplevel_window();
+        // The preview keeps its own flattened copy, so the original is
+        // only held on to when there is something left to run with it.
+        let followup = (!followup_actions.is_empty()).then(|| (pixbuf.clone(), followup_actions));
+        crate::ui::print::open(&pixbuf, parent.as_ref(), move || {
+            if let Some((pixbuf, followup_actions)) = followup {
+                sender.input(SketchBoardInput::RenderResultFollowup(
+                    Some(pixbuf),
+                    followup_actions,
+                    None,
+                ));
             }
         });
     }
@@ -2729,6 +2767,7 @@ impl SketchBoard {
                 })
             }
             ToolbarEvent::SaveFileAs => self.handle_action(&[Action::SaveToFileAs]),
+            ToolbarEvent::Print => self.handle_action(&[Action::Print]),
             ToolbarEvent::OpenPreferences => {
                 sender
                     .output_sender()
@@ -5497,6 +5536,16 @@ impl Component for SketchBoard {
                                 && ke.modifier == ModifierType::CONTROL_MASK
                             {
                                 self.renderer.request_render(&[Action::Pin]);
+                                ToolUpdateResult::Unmodified
+                            } else if ke.is_one_of(Key::p, KeyMappingId::UsP)
+                                && ke.modifier
+                                    == (ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK)
+                            {
+                                // Ctrl+Shift+P, not the usual Ctrl+P —
+                                // that one has been Pin to desktop since
+                                // before printing existed, and moving it
+                                // would break muscle memory.
+                                self.renderer.request_render(&[Action::Print]);
                                 ToolUpdateResult::Unmodified
                             } else if ke.is_one_of(Key::c, KeyMappingId::UsC)
                                 && ke.modifier

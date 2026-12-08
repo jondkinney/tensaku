@@ -45,7 +45,11 @@ hex_color = {version = "3", features = ["serde"]}
 chrono = "0.4.44"
 
 # opengl rendering backend
-femtovg = "0.25"
+# Held at exactly 0.25.0, the release the patched copy in vendor/femtovg is
+# made from (see [patch.crates-io] below). A crates.io build does not get
+# that patch, and with a looser requirement it would also move to a newer
+# 0.25.x that Tensaku has not been checked against.
+femtovg = "=0.25.0"
 libloading = "0.9"
 epoxy = "0.1.0"
 glow = "0.17.0"
@@ -102,3 +106,11 @@ license = "MPL-2.0"
 clap = { version = "4.6.1", features = ["derive"] }
 tensaku_cli = { path = "cli", version = "0.29.2" }
 serde = { version = "1.0", features = ["derive"] }
+
+# Vendored femtovg with a shaping fix: `shape_word` zipped the shaped
+# glyph output with `word.chars()`, silently truncating when a font emits
+# more glyphs than input chars (mark-splitting faces like Noto Sans
+# Arabic) — dropping the first letters of RTL words. See the TENSAKU PATCH
+# note in vendor/femtovg/src/text/textlayout.rs.
+[patch.crates-io]
+femtovg = { path = "vendor/femtovg" }
