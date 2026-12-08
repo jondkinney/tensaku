@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.1](https://github.com/jondkinney/tensaku/compare/v0.29.0...v0.29.1) - 2026-12-08
+
+### Fixed
+
+- *(panic)* keep a log of panics in the state directory
+- *(toolbar)* outline color swatches so white stays visible
+- *(icons)* find the bundled icons when hicolor's index omits their folder
+- *(hyprland)* leave an unchanged shortcut drop-in alone
+- *(capture)* use RawPool for wlr-screencopy SHM buffers
+- *(load)* apply embedded EXIF orientation when opening images
+- *(input)* ignore Caps Lock when matching keyboard shortcuts
+
+### Other
+
+- Merge PR #63 (fix(load): apply embedded EXIF orientation when opening images) into integration/pre-release
+- tell cargo users to install with --locked
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+- update star history chart
+
 ## [0.29.0](https://github.com/jondkinney/tensaku/compare/v0.28.0...v0.29.0) - 2026-09-05
 
 ### Added
