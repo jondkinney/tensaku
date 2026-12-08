@@ -11,9 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- *(capture)* turn captures upright on rotated and mirrored monitors
-- *(scroll-capture)* make Enter finish a capture instead of cancelling it
-- *(omarchy)* let tensaku-edit take Tensaku options, not only a bare path
+- Capture rotated and mirrored monitors the right way up. On a monitor turned to portrait, the capture overlay drew its backdrop on its side and cropped the wrong area, and scroll capture recorded sideways frames. This affected Sway and other wlroots compositors, and Hyprland before 0.57. (#64)
+- Keep the pointer inside the selection when scroll capture starts on a portrait monitor. It was moved to the wrong place, which stalled the capture on every compositor. (#64)
+- Finish a scroll capture with Enter. With the pointer outside the selection, Enter pressed Cancel and threw the capture away. Enter now means Done while a capture is running, at the end of the page, and after a stop. Esc still cancels. (#69)
+- Let `tensaku-edit` take Tensaku options, as in `tensaku-edit --filename shot.png --actions-on-escape exit`. The wrapper passed only its first argument on, as the image. An option you pass replaces the wrapper's own default for it. (#68)
 
 ## [0.29.1](https://github.com/jondkinney/tensaku/compare/v0.29.0...v0.29.1) - 2026-12-08
 
