@@ -557,6 +557,47 @@ fn build_operation(layout: &Layout, image: &Pixbuf) -> (gtk::PrintOperation, Dra
     (operation, draw_failure)
 }
 
+/// Answer the system dialog's Preview button from here. The flag that
+/// comes back says whether the button was used.
+///
+/// The button comes back from the dialog as `Apply`, exactly like a
+/// print. This signal is what tells the two apart: the operation emits
+/// it for a preview and never for a print.
+///
+/// GTK's own handler is not left to run. It draws the page into a
+/// temporary PDF and opens that in an external viewer, and GTK 4.24.2
+/// frees the PDF's surface twice on the way (`preview_print_idle_done`
+/// destroys it after `launch_preview` already has). On a cairo built
+/// with assertions that aborts the app, and the annotations with it; a
+/// bare GTK program with a print dialog dies the same way. Nothing is
+/// lost by answering here instead: the dialog this was opened from is
+/// the preview. So the preview is ended as soon as GTK has it ready,
+/// nothing is drawn, and the user is back in front of our own.
+fn end_previews_here(operation: &gtk::PrintOperation) -> Rc<Cell<bool>> {
+    let previewed = Rc::new(Cell::new(false));
+    {
+        let previewed = previewed.clone();
+        operation.connect_preview(move |_, _, context, _| {
+            previewed.set(true);
+            // GTK insists on a cairo context for a preview it does not
+            // run itself, even though nothing is drawn on this one.
+            let throwaway = cairo::ImageSurface::create(cairo::Format::Rgb24, 1, 1)
+                .and_then(|surface| cairo::Context::new(&surface));
+            match throwaway {
+                Ok(cr) => {
+                    context.set_cairo_context(&cr, 72.0, 72.0);
+                    true
+                }
+                // Out of memory for a single pixel: nothing left to do
+                // here but let GTK try.
+                Err(_) => false,
+            }
+        });
+    }
+    operation.connect_ready(|preview, _| preview.end_preview());
+    previewed
+}
+
 /// Run the system print dialog and, if the user confirms, the job.
 /// Returns true when a job was sent — to a printer or, with Print to
 /// File, to a file — and false for everything else, the dialog's own
@@ -567,18 +608,7 @@ fn run_print(parent: &gtk::Window, layout: &Layout, image: &Pixbuf) -> bool {
         operation.set_print_settings(Some(&settings));
     }
 
-    // The dialog's Preview button comes back as `Apply`, exactly like a
-    // print. What tells them apart is this signal: the operation emits
-    // it for a preview and never for a print. Answering false leaves the
-    // preview itself to GTK's own handler, which runs after this one.
-    let previewed = Rc::new(Cell::new(false));
-    {
-        let previewed = previewed.clone();
-        operation.connect_preview(move |_, _, _, _| {
-            previewed.set(true);
-            false
-        });
-    }
+    let previewed = end_previews_here(&operation);
 
     let outcome = operation.run(gtk::PrintOperationAction::PrintDialog, Some(parent));
 
@@ -598,8 +628,8 @@ fn run_print(parent: &gtk::Window, layout: &Layout, image: &Pixbuf) -> bool {
     }
 
     match outcome {
-        // Looked at, not printed: say nothing and leave our own dialog
-        // open, since the print is still to come.
+        // The dialog's Preview button, not a print: say nothing and
+        // leave our own dialog open, since the print is still to come.
         Ok(gtk::PrintOperationResult::Apply | gtk::PrintOperationResult::InProgress)
             if previewed.get() =>
         {
@@ -1470,6 +1500,49 @@ mod tests {
         assert_eq!(margin_after_page_setup(14.224, 14.224, 14.224), 14.224);
         // Other paper asking for another margin: that one takes over.
         assert_eq!(margin_after_page_setup(3.0, 14.224, 6.35), 6.35);
+    }
+
+    /// The system dialog's Preview button, through GTK's own print
+    /// plumbing: it has to come back as a preview that was asked for,
+    /// with nothing drawn and no external viewer started. Left to GTK
+    /// 4.24.2's handler, this run aborts the process.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored"]
+    fn the_system_dialogs_preview_is_answered_here() {
+        gtk::init().expect("gtk init");
+        let image = Pixbuf::new(Colorspace::Rgb, false, 8, 400, 200).unwrap();
+        image.fill(0xd23a2aff);
+
+        let page = PageSetup::new();
+        page.set_paper_size_and_default_margins(&PaperSize::new(Some("iso_a4")));
+        let layout = Layout {
+            page,
+            image: Placement {
+                image_px: (400.0, 200.0),
+                ..placement()
+            },
+        };
+
+        let (operation, draw_failure) = build_operation(&layout, &image);
+        let previewed = end_previews_here(&operation);
+        let pages_drawn = Rc::new(Cell::new(0));
+        {
+            let pages_drawn = pages_drawn.clone();
+            operation.connect_draw_page(move |_, _, _| pages_drawn.set(pages_drawn.get() + 1));
+        }
+
+        let outcome = operation
+            .run(gtk::PrintOperationAction::Preview, None::<&gtk::Window>)
+            .expect("preview");
+
+        assert!(matches!(outcome, gtk::PrintOperationResult::Apply));
+        assert!(previewed.get(), "the preview went unnoticed");
+        assert_eq!(
+            pages_drawn.get(),
+            0,
+            "a preview that is handed back draws nothing"
+        );
+        assert_eq!(draw_failure.get(), None);
     }
 
     /// The margin typed in the panel comes back with the sheet the next

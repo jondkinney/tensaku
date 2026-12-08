@@ -384,7 +384,8 @@ placement is recalculated against whatever paper that dialog ends up with, so ch
 paper there still lands correctly on the sheet. After a print, the printer and its
 settings, and the paper, orientation, and margin set in the preview, are remembered for
 the rest of the session. Paper changed only in the system dialog is not carried back to
-the preview.
+the preview. That dialog's own **Preview** button brings you back to this preview rather
+than opening a separate viewer.
 
 ### Preferences Dialog
 
