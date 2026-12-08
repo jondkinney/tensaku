@@ -2405,10 +2405,7 @@ fn start_gui_with_toast(image: Pixbuf, initial_toast: Option<String>) -> Result<
     // glyphs in the same face the cohort apps use.
     glyph_font::install();
     let app = RelmApp::from_app(app).with_args(vec![]);
-    relm4_icons::initialize_icons(
-        icons::icon_names::GRESOURCE_BYTES,
-        icons::icon_names::RESOURCE_PREFIX,
-    );
+    icons::register();
     app.run::<App>(AppInit {
         image,
         initial_toast,

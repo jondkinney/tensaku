@@ -354,10 +354,7 @@ fn build_overlay(app: &gtk::Application, shared: &Rc<RefCell<RegionOutcome>>, fr
     // The icon bundle is registered by the editor's startup, which
     // this path never runs — without it the capture button renders
     // GTK's missing-image glyph.
-    relm4_icons::initialize_icons(
-        crate::icons::icon_names::GRESOURCE_BYTES,
-        crate::icons::icon_names::RESOURCE_PREFIX,
-    );
+    crate::icons::register();
     install_css(app);
     install_pointer(&fixed, &state, &window, shared);
     install_keys(&window, &state, &hint, shared);
