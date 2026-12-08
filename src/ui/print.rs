@@ -523,11 +523,26 @@ fn build_operation(layout: &Layout, image: &Pixbuf) -> (gtk::PrintOperation, Dra
 }
 
 /// Run the system print dialog and, if the user confirms, the job.
-/// Returns true when the job was handed to the printer.
+/// Returns true when a job was sent — to a printer or, with Print to
+/// File, to a file — and false for everything else, the dialog's own
+/// Preview button included.
 fn run_print(parent: &gtk::Window, layout: &Layout, image: &Pixbuf) -> bool {
     let (operation, draw_failure) = build_operation(layout, image);
     if let Some(settings) = LAST_SETTINGS.with(|settings| settings.borrow().clone()) {
         operation.set_print_settings(Some(&settings));
+    }
+
+    // The dialog's Preview button comes back as `Apply`, exactly like a
+    // print. What tells them apart is this signal: the operation emits
+    // it for a preview and never for a print. Answering false leaves the
+    // preview itself to GTK's own handler, which runs after this one.
+    let previewed = Rc::new(Cell::new(false));
+    {
+        let previewed = previewed.clone();
+        operation.connect_preview(move |_, _, _, _| {
+            previewed.set(true);
+            false
+        });
     }
 
     let outcome = operation.run(gtk::PrintOperationAction::PrintDialog, Some(parent));
@@ -548,9 +563,17 @@ fn run_print(parent: &gtk::Window, layout: &Layout, image: &Pixbuf) -> bool {
     }
 
     match outcome {
+        // Looked at, not printed: say nothing and leave our own dialog
+        // open, since the print is still to come.
+        Ok(gtk::PrintOperationResult::Apply | gtk::PrintOperationResult::InProgress)
+            if previewed.get() =>
+        {
+            false
+        }
         Ok(gtk::PrintOperationResult::Apply | gtk::PrintOperationResult::InProgress) => {
+            // True for a file as much as for a printer.
             log_result(
-                "Sent to printer.",
+                "Print job sent.",
                 !APP_CONFIG.read().disable_notifications(),
             );
             true
