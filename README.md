@@ -519,6 +519,16 @@ ships the float + center window rules Tensaku needs. The Tensaku package
 provides the `tensaku-edit` adapter that translates Omarchy's positional
 image path into Tensaku's command-line flags.
 
+`tensaku-edit IMAGE` opens the image for editing in place: Enter copies the
+result and saves it back over the file. Any other Tensaku option can be given
+with it, after the image or around `--filename IMAGE`, and one that sets the
+same thing as a default replaces that default:
+
+```sh
+tensaku-edit shot.png --actions-on-escape save-to-clipboard,exit
+tensaku-edit --filename shot.png --output-filename annotated.png
+```
+
 `OMARCHY_SCREENSHOT_EDITOR` remains an optional user override; leaving it
 unset uses Omarchy's Tensaku default. The `--install-omarchy-wrapper` and
 `--wire-omarchy` commands remain available for manual installs and older or
