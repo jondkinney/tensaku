@@ -46,6 +46,7 @@ mod ime;
 mod math;
 mod notification;
 mod omarchy_wrapper;
+mod panic_log;
 mod pin;
 mod region_capture;
 mod scroll_capture;
@@ -2414,6 +2415,8 @@ fn start_gui_with_toast(image: Pixbuf, initial_toast: Option<String>) -> Result<
 }
 
 fn main() -> Result<()> {
+    // First, so that a panic anywhere after this line is recorded.
+    panic_log::install();
     let _ = *START_TIME;
     // TEMP DIAGNOSTIC: TENSAKU_CAPTURE_PROBE="x,y,w,h:/out.png" captures that
     // output-logical region via the screencopy backend and exits, bypassing

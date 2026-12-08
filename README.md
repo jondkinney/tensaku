@@ -661,6 +661,10 @@ windowrule = center on,            match:class dev.tensaku.Tensaku
 
 Then reload Hyprland. The next screenshot will open at the right size.
 
+## Reporting a crash
+
+When Tensaku panics, it adds a line to `$XDG_STATE_HOME/tensaku/panic.log` (`~/.local/state/tensaku/panic.log` by default) with the time, the version, the thread, the place in the source, and the message. A launcher usually throws away what Tensaku prints, so please paste the last lines of that file when you [report a crash](https://github.com/jondkinney/tensaku/issues). The file starts afresh once it passes 256 KiB.
+
 ## Build from source
 
 You first need to install the native dependencies of Tensaku (see below) and then run:
