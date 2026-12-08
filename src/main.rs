@@ -46,6 +46,7 @@ mod ime;
 mod math;
 mod notification;
 mod omarchy_wrapper;
+mod panic_log;
 mod pin;
 mod region_capture;
 mod scroll_capture;
@@ -2285,8 +2286,10 @@ fn load_input_image() -> Result<Pixbuf> {
         pb_loader
             .pixbuf()
             .ok_or(anyhow!("Conversion to Pixbuf failed"))
+            .map(image_export::apply_exif_orientation)
     } else {
         let image = Pixbuf::from_file(&input_filename).context("couldn't load image")?;
+        let image = image_export::apply_exif_orientation(image);
         let format = image_export::ImageFormat::from_file(std::path::Path::new(&input_filename))
             .unwrap_or_default();
         APP_CONFIG.write().set_source_format(format);
@@ -2405,10 +2408,7 @@ fn start_gui_with_toast(image: Pixbuf, initial_toast: Option<String>) -> Result<
     // glyphs in the same face the cohort apps use.
     glyph_font::install();
     let app = RelmApp::from_app(app).with_args(vec![]);
-    relm4_icons::initialize_icons(
-        icons::icon_names::GRESOURCE_BYTES,
-        icons::icon_names::RESOURCE_PREFIX,
-    );
+    icons::register();
     app.run::<App>(AppInit {
         image,
         initial_toast,
@@ -2417,6 +2417,8 @@ fn start_gui_with_toast(image: Pixbuf, initial_toast: Option<String>) -> Result<
 }
 
 fn main() -> Result<()> {
+    // First, so that a panic anywhere after this line is recorded.
+    panic_log::install();
     let _ = *START_TIME;
     // TEMP DIAGNOSTIC: TENSAKU_CAPTURE_PROBE="x,y,w,h:/out.png" captures that
     // output-logical region via the screencopy backend and exits, bypassing

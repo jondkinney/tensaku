@@ -20,8 +20,8 @@ pub struct CommandLine {
 
     /// Install the desktop entry and app icon into the user's XDG data
     /// directory (~/.local/share), then exit. Run this once after
-    /// `cargo install tensaku`; package installs (AUR, make install)
-    /// register these files already.
+    /// `cargo install --locked tensaku`; package installs (AUR, make
+    /// install) register these files already.
     #[arg(long, exclusive = true)]
     pub install_desktop: bool,
 

@@ -42,11 +42,13 @@ yay -S tensaku   # or: paru -S tensaku
 ### cargo
 
 ```sh
-cargo install tensaku
+cargo install --locked tensaku
 tensaku --install-desktop   # add the icon + desktop entry
 ```
 
 This builds from source, so it needs a Rust toolchain and the GTK-4 / Adwaita native dependencies — see [Dependencies](#dependencies). `cargo install` places only the binary; `tensaku --install-desktop` then registers the icon and `.desktop` entry under `~/.local/share/` (launcher icon, file associations) — the AUR package and `make install` do this already.
+
+`--locked` matters on Cargo older than 1.100, which otherwise ignores Tensaku's `Cargo.lock`, picks dependency versions afresh, and fails because `xml-rs` 0.7 (needed to build `epoxy`) has been yanked from crates.io.
 
 ### Pre-built binary and Flatpak
 
@@ -396,7 +398,7 @@ Options:
       --license
           Show license
       --install-desktop
-          Install the desktop entry and app icon into the user's XDG data directory (~/.local/share), then exit. Run this once after `cargo install tensaku`; package installs (AUR, make install) register these files already
+          Install the desktop entry and app icon into the user's XDG data directory (~/.local/share), then exit. Run this once after `cargo install --locked tensaku`; package installs (AUR, make install) register these files already
       --doctor
           Report whether the optional external tools Tensaku relies on (grim, slurp, wl-copy) are installed and the session looks right, then exit
       --install-omarchy-wrapper
@@ -660,6 +662,10 @@ windowrule = center on,            match:class dev.tensaku.Tensaku
 ```
 
 Then reload Hyprland. The next screenshot will open at the right size.
+
+## Reporting a crash
+
+When Tensaku panics, it adds a line to `$XDG_STATE_HOME/tensaku/panic.log` (`~/.local/state/tensaku/panic.log` by default) with the time, the version, the thread, the place in the source, and the message. A launcher usually throws away what Tensaku prints, so please paste the last lines of that file when you [report a crash](https://github.com/jondkinney/tensaku/issues). The file starts afresh once it passes 256 KiB.
 
 ## Build from source
 
