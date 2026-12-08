@@ -6394,3 +6394,23 @@ impl FromVariant for ColorButtons {
         })
     }
 }
+
+#[cfg(test)]
+mod stylesheet_tests {
+    /// The ring around the selected swatch is drawn on the popover, not on
+    /// the swatch, so a fixed color disappears on one theme or the other:
+    /// white did on every light theme.
+    #[test]
+    fn the_selected_swatch_ring_follows_the_theme() {
+        let css = include_str!("../assets/default.css");
+        let rule = css
+            .split(".color-swatch:checked {")
+            .nth(1)
+            .and_then(|rest| rest.split('}').next())
+            .expect("the stylesheet has a rule for the selected swatch");
+        assert!(
+            rule.contains("outline: 2px solid @headerbar_fg_color;"),
+            "{rule}"
+        );
+    }
+}
