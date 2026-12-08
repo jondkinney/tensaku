@@ -308,6 +308,7 @@ pub enum Action {
     SaveToFile,
     SaveToFileAs,
     CopyFilepathToClipboard,
+    Print,
     Exit,
 }
 
@@ -376,8 +377,43 @@ impl std::fmt::Display for Tools {
 
 #[cfg(test)]
 mod tests {
-    use super::CommandLine;
+    use super::{Action, CommandLine};
     use clap::Parser;
+
+    /// `print` is an action like the save actions: every chain option
+    /// takes it, alone or among others, and keeps the order given.
+    #[test]
+    fn every_action_chain_accepts_print() {
+        let chain = |parsed: &CommandLine, flag: &str| match flag {
+            "--actions-on-enter" => parsed.actions_on_enter.clone(),
+            "--actions-on-escape" => parsed.actions_on_escape.clone(),
+            _ => parsed.actions_on_right_click.clone(),
+        };
+        for flag in [
+            "--actions-on-enter",
+            "--actions-on-escape",
+            "--actions-on-right-click",
+        ] {
+            let alone = CommandLine::try_parse_from(["tensaku", flag, "print"]).unwrap();
+            assert!(
+                matches!(chain(&alone, flag).as_deref(), Some([Action::Print])),
+                "{flag} print"
+            );
+
+            let chained =
+                CommandLine::try_parse_from(["tensaku", flag, "save-to-file,print,exit"]).unwrap();
+            assert!(
+                matches!(
+                    chain(&chained, flag).as_deref(),
+                    Some([Action::SaveToFile, Action::Print, Action::Exit])
+                ),
+                "{flag} save-to-file,print,exit"
+            );
+        }
+
+        // Still a closed set: a value that is not an action is refused.
+        assert!(CommandLine::try_parse_from(["tensaku", "--actions-on-enter", "printer"]).is_err());
+    }
 
     #[test]
     fn accepts_launcher_files_and_stdin() {
