@@ -9,52 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.29.1](https://github.com/jondkinney/tensaku/compare/v0.29.0...v0.29.1) - 2026-12-08
 
+### Added
+
+- Record each panic in `panic.log` in the state directory (`~/.local/state/tensaku/` by default), so a crash report can include the first panic even when Tensaku was started without a terminal. (#51)
+
+### Changed
+
+- The README and the `--install-desktop` help now say `cargo install --locked tensaku`. Cargo older than 1.100 ignores the packaged lockfile and fails on a yanked dependency. (#71)
+
 ### Fixed
 
-- *(panic)* keep a log of panics in the state directory
-- *(toolbar)* outline color swatches so white stays visible
-- *(icons)* find the bundled icons when hicolor's index omits their folder
-- *(hyprland)* leave an unchanged shortcut drop-in alone
-- *(capture)* use RawPool for wlr-screencopy SHM buffers
-- *(load)* apply embedded EXIF orientation when opening images
-- *(input)* ignore Caps Lock when matching keyboard shortcuts
-
-### Other
-
-- Merge PR #63 (fix(load): apply embedded EXIF orientation when opening images) into integration/pre-release
-- tell cargo users to install with --locked
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
-- update star history chart
+- Stop reloading Hyprland on every launch. Tensaku rewrote its shortcut drop-in at each start even when nothing had changed, and Hyprland reloads its whole config when a file it has loaded is written. That could blank the screens and reset a display scale on every screenshot. (#74)
+- Match keyboard shortcuts while Caps Lock is on. (#61, #62)
+- Apply an image's embedded EXIF orientation when opening it, so photos open the right way up. (#63)
+- Size wlr-screencopy buffers exactly. niri 26.04 rejects a larger pool, which made captures fail there. (#72)
+- Show the toolbar icons when a hicolor `index.theme` earlier in the icon search path leaves out the folder the bundled icons are in. (#66, #67)
+- Outline color swatches, so that white stays visible on a light toolbar and near-black on a dark one. (#59)
 
 ## [0.29.0](https://github.com/jondkinney/tensaku/compare/v0.28.0...v0.29.0) - 2026-09-05
 
