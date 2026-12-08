@@ -369,8 +369,14 @@ dropdown.compact-control > button.combo {
     outline-offset: -2px;
     border-radius: 5px;
 }
+/* The ring that marks the selected color is drawn around the swatch, on
+ * the popover itself (the button is a few pixels larger than the swatch
+ * picture inside it). So it takes the theme's foreground color, the one
+ * the dashed empty slots beside it use: light on a dark theme, dark on
+ * a light one. A fixed white ring was invisible on a light theme,
+ * whatever color was selected. */
 .color-swatch:checked {
-    outline: 2px solid #ffffff;
+    outline: 2px solid @headerbar_fg_color;
     outline-offset: -2px;
     border-radius: 5px;
 }
