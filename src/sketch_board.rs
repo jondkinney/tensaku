@@ -1134,10 +1134,14 @@ impl SketchBoard {
                         }
                     }
                 }
+                /* Print finishes in its own window, so like SaveToFileAs below it hands the
+                rest of the chain to a callback instead of letting it run under the preview */
                 Action::Print => {
-                    if let Some(ref pix_buf) = pix_buf {
-                        crate::ui::print::open(pix_buf, self.renderer.toplevel_window().as_ref());
+                    if let Some(pix_buf) = pix_buf {
+                        let followup_actions: Vec<Action> = iter.collect();
+                        self.handle_print(pix_buf, sender, followup_actions);
                     }
+                    return;
                 }
                 Action::SaveToFile => {
                     if let Some(ref pix_buf) = pix_buf {
@@ -1533,6 +1537,31 @@ impl SketchBoard {
                     ));
                 }
                 return;
+            }
+        });
+    }
+
+    /// Open the print preview and run `followup_actions` once the image
+    /// has been printed. Closing the preview without printing drops them,
+    /// the same as cancelling Save As does: in `["print", "exit"]` the
+    /// exit belongs to a finished print, not to a cancelled one.
+    fn handle_print(
+        &self,
+        pixbuf: Pixbuf,
+        sender: ComponentSender<Self>,
+        followup_actions: Vec<Action>,
+    ) {
+        let parent = self.renderer.toplevel_window();
+        // The preview keeps its own flattened copy, so the original is
+        // only held on to when there is something left to run with it.
+        let followup = (!followup_actions.is_empty()).then(|| (pixbuf.clone(), followup_actions));
+        crate::ui::print::open(&pixbuf, parent.as_ref(), move || {
+            if let Some((pixbuf, followup_actions)) = followup {
+                sender.input(SketchBoardInput::RenderResultFollowup(
+                    Some(pixbuf),
+                    followup_actions,
+                    None,
+                ));
             }
         });
     }

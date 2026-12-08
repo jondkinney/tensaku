@@ -309,6 +309,9 @@ struct Ui {
     /// coordinates. The drag handler converts pointer motion with it.
     view: Cell<(f64, f64, f64)>,
     drag_start: Cell<(f64, f64)>,
+    /// Runs once, when the job has been handed over. Closing the dialog
+    /// any other way drops it unrun.
+    on_printed: RefCell<Option<Box<dyn FnOnce()>>>,
     preview: gtk::DrawingArea,
     preview_image: Pixbuf,
     print_image: Pixbuf,
@@ -515,7 +518,12 @@ fn section(title: &str) -> gtk::Label {
 }
 
 /// Open the print preview for `image`, parented on `parent`.
-pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>) {
+///
+/// `on_printed` runs once the job has been handed to the system print
+/// dialog and sent. It does not run when the preview is closed without
+/// printing, so whatever the caller queues behind a print waits for a
+/// print that actually happened.
+pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnce() + 'static) {
     let print_image = flatten_on_white(image);
     let preview_image = preview_copy(&print_image);
     let image_px = (
@@ -617,6 +625,7 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>) {
         syncing: Cell::new(false),
         view: Cell::new((0.0, 0.0, 1.0)),
         drag_start: Cell::new((0.0, 0.0)),
+        on_printed: RefCell::new(Some(Box::new(on_printed))),
         preview: preview.clone(),
         preview_image,
         print_image,
@@ -923,6 +932,11 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>) {
         print_button.connect_clicked(move |_| {
             let layout = ui.layout.borrow().clone();
             if run_print(&window, &layout, &ui.print_image) {
+                // Taken out first, so the borrow is over before it runs.
+                let on_printed = ui.on_printed.borrow_mut().take();
+                if let Some(on_printed) = on_printed {
+                    on_printed();
+                }
                 window.close();
             }
         });
