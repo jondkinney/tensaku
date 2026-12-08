@@ -579,6 +579,11 @@ it is yours again from then on. In either mode, moving the pointer out of the
 selection pauses the capture — sampling and auto-scrolling hold until you move
 it back inside, so reaching for **Cancel**/**Done** or pausing to do something
 else never captures or scrolls anything you didn't ask for.
+While the pointer is outside the selection, and once the capture has reached
+the end or stopped, `Enter` finishes like **Done** and `Esc` cancels. With the
+pointer over the page those keys belong to the page, the same as before a
+capture starts. (Outside Hyprland the overlay cannot tell where the pointer
+is, so the keys work once the capture has reached the end or stopped.)
 After manual content stops changing for two seconds, the capture pill shakes
 and highlights **Done** as a cue; scrolling again clears and rearms it.
 Duplicate frames are ignored. When similar-looking rows make an automatic

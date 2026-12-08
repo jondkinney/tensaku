@@ -1579,7 +1579,7 @@ fn start_capture(
     window.set_keyboard_mode(KeyboardMode::None);
     position_capturing_pill_and_input(window, overlay, capturing_pill, sel);
 
-    watch_pointer_during_capture(state, sel, status);
+    watch_pointer_during_capture(state, window, sel, status);
     schedule_capture_after_overlay_commit(state, window, drawing, sel, status);
     true
 }
@@ -1595,6 +1595,7 @@ fn start_capture(
 /// somewhere else — pauses the capture instead of fighting a re-park.
 fn watch_pointer_during_capture(
     state: &Rc<RefCell<OverlayState>>,
+    window: &gtk::ApplicationWindow,
     sel: Selection,
     status: &gtk::Label,
 ) {
@@ -1614,6 +1615,7 @@ fn watch_pointer_during_capture(
 
     let epoch = state.borrow().capture_epoch;
     let state_w = Rc::clone(state);
+    let window_w = window.clone();
     let status_w = status.clone();
     glib::timeout_add_local(Duration::from_millis(POINTER_WATCH_POLL_MS), move || {
         if !capture_epoch_is_current(&state_w, epoch) {
@@ -1624,15 +1626,27 @@ fn watch_pointer_during_capture(
         };
         let (x, y) = (cursor_x - origin.0, cursor_y - origin.1);
         let outside = x < sel.x || x > sel.x + sel.w || y < sel.y || y > sel.y + sel.h;
-        let (changed, quiet, mode) = {
+        let (changed, mode, sampling) = {
             let mut s = state_w.borrow_mut();
             let changed = s.pointer_outside != outside;
             s.pointer_outside = outside;
-            // The alignment-pause panel owns the status while it is up;
-            // this watcher only speaks during ordinary capturing.
-            (changed, s.auto_alignment.is_some(), s.capture_mode)
+            // The alignment-pause panel, a halt, and the end of the content
+            // each own the status and the keyboard once they are up; this
+            // watcher only acts while the capture is still sampling.
+            let sampling = s.auto_alignment.is_none() && !s.capture_halted && !s.auto_reached_end;
+            (changed, s.capture_mode, sampling)
         };
-        if changed && !quiet {
+        if changed && sampling {
+            // The page needs the keyboard and the wheel while the pointer
+            // is over it. Outside, the capture is paused anyway, so the
+            // overlay takes the keyboard back: Enter finishes and Esc
+            // cancels without a trip to the buttons.
+            window_w.set_keyboard_mode(if outside {
+                KeyboardMode::Exclusive
+            } else {
+                KeyboardMode::None
+            });
+
             // The status label is capped at 32 characters and
             // ellipsizes past that — these have to fit, not wrap.
             status_w.set_text(if outside {
@@ -2883,6 +2897,28 @@ fn wire_capturing_pill(
         result,
     );
 
+    // Enter finishes the capture, as Done does. It is taken here, ahead of
+    // whichever button holds the keyboard focus: that is Cancel, the first
+    // button in the pill, so Enter used to throw the capture away.
+    {
+        let state = Rc::clone(state);
+        let done = controls.done.clone();
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let capturing = state.borrow().phase == Phase::Capturing;
+            match enter_during_capture(key, capturing, done.is_visible(), done.is_sensitive()) {
+                EnterDuringCapture::NotOurs => glib::Propagation::Proceed,
+                EnterDuringCapture::Ignore => glib::Propagation::Stop,
+                EnterDuringCapture::Finish => {
+                    done.emit_clicked();
+                    glib::Propagation::Stop
+                }
+            }
+        });
+        window.add_controller(keys);
+    }
+
     {
         let state = Rc::clone(state);
         let window = window.clone();
@@ -2899,6 +2935,40 @@ fn wire_capturing_pill(
         controls.continue_anyway.connect_clicked(move |_| {
             continue_auto_alignment_anyway(&state, &window, &status);
         });
+    }
+}
+
+/// What a key press means to a running capture's Enter shortcut.
+#[derive(Debug, PartialEq, Eq)]
+enum EnterDuringCapture {
+    /// Another key, or no capture is running: leave it to everyone else.
+    NotOurs,
+    /// Enter with nothing to finish yet. Swallowed, so it cannot reach
+    /// the focused Cancel button.
+    Ignore,
+    /// Enter: finish the capture.
+    Finish,
+}
+
+/// Decide what `key` does while the capturing pill is up. `done_visible`
+/// is false while the alignment-pause choices replace Done; Enter then
+/// belongs to whichever of those choices has the focus.
+fn enter_during_capture(
+    key: gtk::gdk::Key,
+    capturing: bool,
+    done_visible: bool,
+    done_sensitive: bool,
+) -> EnterDuringCapture {
+    let enter = matches!(
+        key,
+        gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter | gtk::gdk::Key::ISO_Enter
+    );
+    if !enter || !capturing || !done_visible {
+        EnterDuringCapture::NotOurs
+    } else if done_sensitive {
+        EnterDuringCapture::Finish
+    } else {
+        EnterDuringCapture::Ignore
     }
 }
 
@@ -4265,6 +4335,41 @@ fn install_css(_app: &gtk::Application) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Enter finishes a running capture and can never fall through to
+    /// the focused Cancel button, which is what used to happen at
+    /// "End reached".
+    #[test]
+    fn enter_finishes_a_running_capture() {
+        use gtk::gdk::Key;
+        for key in [Key::Return, Key::KP_Enter, Key::ISO_Enter] {
+            assert_eq!(
+                enter_during_capture(key, true, true, true),
+                EnterDuringCapture::Finish
+            );
+            // No frame yet, so nothing to finish: swallowed, not passed on.
+            assert_eq!(
+                enter_during_capture(key, true, true, false),
+                EnterDuringCapture::Ignore
+            );
+            // The alignment choices replace Done; the focused one answers.
+            assert_eq!(
+                enter_during_capture(key, true, false, true),
+                EnterDuringCapture::NotOurs
+            );
+            // Before a capture starts, Enter is not a shortcut here.
+            assert_eq!(
+                enter_during_capture(key, false, true, true),
+                EnterDuringCapture::NotOurs
+            );
+        }
+        for key in [Key::Escape, Key::space, Key::a] {
+            assert_eq!(
+                enter_during_capture(key, true, true, true),
+                EnterDuringCapture::NotOurs
+            );
+        }
+    }
 
     #[test]
     fn selected_page_zone_excludes_handles_bands_and_outside() {
