@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.2](https://github.com/jondkinney/tensaku/compare/v0.29.1...v0.29.2) - 2026-12-08
+
+### Fixed
+
+- *(capture)* turn captures upright on rotated and mirrored monitors
+- *(scroll-capture)* make Enter finish a capture instead of cancelling it
+- *(omarchy)* let tensaku-edit take Tensaku options, not only a bare path
+
 ## [0.29.1](https://github.com/jondkinney/tensaku/compare/v0.29.0...v0.29.1) - 2026-12-08
 
 ### Added
