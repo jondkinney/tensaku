@@ -30,8 +30,18 @@ const PT_PER_MM: f64 = 72.0 / 25.4;
 
 /// The preview redraws on every option change; resampling a full 4K
 /// screenshot each time is wasted work, so it draws from a copy capped
-/// at this edge length. The printed image is always the original.
+/// at this edge length. The print job gets the full-size print copy.
 const PREVIEW_MAX_EDGE: i32 = 1600;
+
+/// The longest side the copy that goes to the printer may have. Cairo
+/// refuses to create an image surface with a side over 32,767 pixels,
+/// and a long scroll capture easily has one; handed such an image, the
+/// print job drew nothing at all. The limit here sits under cairo's on
+/// purpose: a raster target cannot sample a source that reaches right
+/// up to it (its coordinates are 16.16 fixed point) and paints nothing,
+/// with no error to catch. Measured, 32,767 fails at every scale and
+/// 32,000 works down to a target 64 pixels long. See `cairo_safe_size`.
+const PRINT_MAX_EDGE: i32 = 32_000;
 
 /// Half of a spin button's last displayed digit. A `GtkSpinButton`
 /// re-snaps its value to the shown precision whenever focus leaves it
@@ -248,6 +258,41 @@ fn flatten_on_white(image: &Pixbuf) -> Pixbuf {
     opaque
 }
 
+/// The size at which a `width` × `height` image can be handed to cairo:
+/// unchanged when both sides fit `PRINT_MAX_EDGE`, otherwise scaled
+/// down with the aspect ratio kept, so that the longer side is exactly
+/// that limit.
+fn cairo_safe_size(width: i32, height: i32) -> (i32, i32) {
+    let longest = width.max(height);
+    if longest <= PRINT_MAX_EDGE {
+        return (width, height);
+    }
+    let factor = f64::from(PRINT_MAX_EDGE) / f64::from(longest);
+    let scaled = |side: i32| ((f64::from(side) * factor).round() as i32).clamp(1, PRINT_MAX_EDGE);
+    (scaled(width), scaled(height))
+}
+
+/// The image as the print job gets it: small enough for cairo, and
+/// flattened onto white. Scaling comes first so the flattening works
+/// on the smaller copy. Nothing visible is lost to it — even on a
+/// sheet a metre long, 32,000 pixels is over 800 to the inch.
+fn print_copy(image: &Pixbuf) -> Result<Pixbuf, String> {
+    let (width, height) = (image.width(), image.height());
+    let (safe_width, safe_height) = cairo_safe_size(width, height);
+    if (safe_width, safe_height) == (width, height) {
+        return Ok(flatten_on_white(image));
+    }
+    let scaled = image
+        .scale_simple(safe_width, safe_height, InterpType::Bilinear)
+        .ok_or_else(|| {
+            format!(
+                "The image is {width} × {height} pixels, more than can be printed in one \
+                 piece, and there was not enough memory to scale it down."
+            )
+        })?;
+    Ok(flatten_on_white(&scaled))
+}
+
 fn preview_copy(image: &Pixbuf) -> Pixbuf {
     let (w, h) = (image.width(), image.height());
     let longest = w.max(h);
@@ -265,19 +310,23 @@ fn preview_copy(image: &Pixbuf) -> Pixbuf {
 /// Paint `image` into the (x, y, w, h) rectangle, optionally rotated a
 /// quarter turn and clipped to `clip`. Shared by the preview and the
 /// printed page so what is on screen is what comes out of the printer.
+///
+/// An error means nothing was painted. Cairo does not fail at the call
+/// that went wrong: a source it could not take leaves the context in an
+/// error state, which the fill then reports.
 fn draw_image(
     cr: &cairo::Context,
     image: &Pixbuf,
     place: (f64, f64, f64, f64),
     rotate: bool,
     clip: Option<(f64, f64, f64, f64)>,
-) {
+) -> Result<(), cairo::Error> {
     let (x, y, w, h) = place;
     let (iw, ih) = (f64::from(image.width()), f64::from(image.height()));
     if iw <= 0.0 || ih <= 0.0 || w <= 0.0 || h <= 0.0 {
-        return;
+        return Ok(());
     }
-    let _ = cr.save();
+    cr.save()?;
     if let Some((cx, cy, cw, ch)) = clip {
         cr.rectangle(cx, cy, cw, ch);
         cr.clip();
@@ -296,8 +345,8 @@ fn draw_image(
     cr.set_source_pixbuf(image, 0.0, 0.0);
     cr.source().set_filter(cairo::Filter::Good);
     cr.rectangle(0.0, 0.0, iw, ih);
-    let _ = cr.fill();
-    let _ = cr.restore();
+    cr.fill()?;
+    cr.restore()
 }
 
 struct Ui {
@@ -361,13 +410,18 @@ fn refresh(ui: &Rc<Ui>) {
             button.set_active(layout.image.offset.is_none() && layout.image.align == anchor);
         }
 
+        // The dpi is about what the printer is sent, and for an image
+        // too long for cairo that is a smaller copy (see `print_copy`).
+        // For every other image the two are the same size.
+        let sent = f64::from(ui.print_image.width().max(ui.print_image.height()))
+            / layout.image.image_px.0.max(layout.image.image_px.1);
         ui.info.set_label(&format!(
             "{:.0} × {:.0} px  →  {:.1} × {:.1} mm at {:.0} dpi",
             layout.image.image_px.0,
             layout.image.image_px.1,
             w / PT_PER_MM,
             h / PT_PER_MM,
-            layout.image.effective_dpi(pw, ph),
+            layout.image.effective_dpi(pw, ph) * sent,
         ));
     }
     ui.syncing.set(false);
@@ -403,7 +457,9 @@ fn draw_preview(ui: &Rc<Ui>, cr: &cairo::Context, width: i32, height: i32) {
 
     let place = layout.image.image_rect(pw, ph);
     let clip = (layout.image.fit == Fit::Fill).then(|| layout.image.area(pw, ph));
-    draw_image(cr, &ui.preview_image, place, layout.image.rotate, clip);
+    // The preview copy is far inside cairo's limits, and a draw function
+    // has nobody to report to; the next redraw is the retry.
+    let _ = draw_image(cr, &ui.preview_image, place, layout.image.rotate, clip);
 
     let (ax, ay, aw, ah) = layout.image.area(pw, ph);
     cr.set_line_width(1.0 / scale);
@@ -419,9 +475,13 @@ fn draw_preview(ui: &Rc<Ui>, cr: &cairo::Context, width: i32, height: i32) {
     let _ = cr.restore();
 }
 
+/// Where the page callback leaves the error when it could not draw: it
+/// has no return value to put one in. Read once the operation has run.
+type DrawFailure = Rc<Cell<Option<cairo::Error>>>;
+
 /// Build the one-page job. Split out from `run_print` so the export
 /// test drives the exact same drawing code the printer gets.
-fn build_operation(layout: &Layout, image: &Pixbuf) -> gtk::PrintOperation {
+fn build_operation(layout: &Layout, image: &Pixbuf) -> (gtk::PrintOperation, DrawFailure) {
     let operation = gtk::PrintOperation::new();
     operation.set_n_pages(1);
     operation.set_unit(Unit::Points);
@@ -433,31 +493,39 @@ fn build_operation(layout: &Layout, image: &Pixbuf) -> gtk::PrintOperation {
     operation.set_job_name("Tensaku screenshot");
     operation.set_default_page_setup(Some(&layout.page));
 
+    let draw_failure = DrawFailure::default();
     let draw_layout = layout.clone();
     let draw_image_source = image.clone();
-    operation.connect_draw_page(move |_, context, _| {
+    let failure = draw_failure.clone();
+    operation.connect_draw_page(move |operation, context, _| {
         let cr = context.cairo_context();
         // The print dialog may have moved the job onto different paper,
         // so lay out against what it settled on rather than the preview.
         let (pw, ph) = (context.width(), context.height());
         let place = draw_layout.image.image_rect(pw, ph);
         let clip = (draw_layout.image.fit == Fit::Fill).then(|| draw_layout.image.area(pw, ph));
-        draw_image(
+        let drawn = draw_image(
             &cr,
             &draw_image_source,
             place,
             draw_layout.image.rotate,
             clip,
         );
+        if let Err(error) = drawn {
+            // The page is empty. Stop the job rather than send the
+            // printer a blank sheet; whoever ran it reports the error.
+            failure.set(Some(error));
+            operation.cancel();
+        }
     });
 
-    operation
+    (operation, draw_failure)
 }
 
 /// Run the system print dialog and, if the user confirms, the job.
 /// Returns true when the job was handed to the printer.
 fn run_print(parent: &gtk::Window, layout: &Layout, image: &Pixbuf) -> bool {
-    let operation = build_operation(layout, image);
+    let (operation, draw_failure) = build_operation(layout, image);
     if let Some(settings) = LAST_SETTINGS.with(|settings| settings.borrow().clone()) {
         operation.set_print_settings(Some(&settings));
     }
@@ -469,6 +537,16 @@ fn run_print(parent: &gtk::Window, layout: &Layout, image: &Pixbuf) -> bool {
     }
     LAST_PAGE_SETUP.with(|slot| *slot.borrow_mut() = Some(layout.page.copy()));
 
+    // Checked before the result: a page that could not be drawn cancels
+    // the job, which on its own would read as the user backing out.
+    if let Some(error) = draw_failure.get() {
+        show_error(
+            Some(parent),
+            &format!("The page could not be drawn: {error}."),
+        );
+        return false;
+    }
+
     match outcome {
         Ok(gtk::PrintOperationResult::Apply | gtk::PrintOperationResult::InProgress) => {
             log_result(
@@ -479,20 +557,26 @@ fn run_print(parent: &gtk::Window, layout: &Layout, image: &Pixbuf) -> bool {
         }
         Ok(_) => false,
         Err(error) => {
-            eprintln!("Printing failed: {error}");
-            let message = gtk::MessageDialog::builder()
-                .modal(true)
-                .message_type(gtk::MessageType::Error)
-                .buttons(gtk::ButtonsType::Ok)
-                .text("Could not print the image")
-                .secondary_text(error.to_string())
-                .build();
-            message.set_transient_for(Some(parent));
-            message.connect_response(|dialog, _| dialog.close());
-            message.present();
+            show_error(Some(parent), &error.to_string());
             false
         }
     }
+}
+
+/// Tell the user the image was not printed, and why. Every way a print
+/// can fail ends here, so none of them fails quietly.
+fn show_error(parent: Option<&gtk::Window>, detail: &str) {
+    eprintln!("Printing failed: {detail}");
+    let message = gtk::MessageDialog::builder()
+        .modal(true)
+        .message_type(gtk::MessageType::Error)
+        .buttons(gtk::ButtonsType::Ok)
+        .text("Could not print the image")
+        .secondary_text(detail)
+        .build();
+    message.set_transient_for(parent);
+    message.connect_response(|dialog, _| dialog.close());
+    message.present();
 }
 
 fn labeled_row(label: &str, control: &impl IsA<gtk::Widget>) -> gtk::Box {
@@ -524,8 +608,10 @@ fn section(title: &str) -> gtk::Label {
 /// printing, so whatever the caller queues behind a print waits for a
 /// print that actually happened.
 pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnce() + 'static) {
-    let (window, _) = build(image, parent, on_printed);
-    window.present();
+    match build(image, parent, on_printed) {
+        Ok((window, _)) => window.present(),
+        Err(detail) => show_error(parent, &detail),
+    }
 }
 
 /// Build the dialog without showing it. Also returns a weak handle on
@@ -535,13 +621,12 @@ fn build(
     image: &Pixbuf,
     parent: Option<&gtk::Window>,
     on_printed: impl FnOnce() + 'static,
-) -> (gtk::Window, Weak<Ui>) {
-    let print_image = flatten_on_white(image);
+) -> Result<(gtk::Window, Weak<Ui>), String> {
+    let print_image = print_copy(image)?;
     let preview_image = preview_copy(&print_image);
-    let image_px = (
-        f64::from(print_image.width()),
-        f64::from(print_image.height()),
-    );
+    // The layout works from the image's own size, not the print copy's:
+    // Actual size and the readout are about the image the user has.
+    let image_px = (f64::from(image.width()), f64::from(image.height()));
 
     let remembered = LAST_PAGE_SETUP.with(|slot| slot.borrow().as_ref().map(PageSetup::copy));
     let page = remembered.unwrap_or_else(|| {
@@ -1039,7 +1124,7 @@ fn build(
         owned_ui.borrow_mut().take();
     });
 
-    (window, weak_ui)
+    Ok((window, weak_ui))
 }
 
 #[cfg(test)]
@@ -1184,12 +1269,13 @@ mod tests {
 
         let path =
             std::env::temp_dir().join(format!("tensaku-print-test-{}.pdf", std::process::id()));
-        let operation = build_operation(&layout, &image);
+        let (operation, draw_failure) = build_operation(&layout, &image);
         operation.set_export_filename(&path);
         let outcome = operation
             .run(gtk::PrintOperationAction::Export, None::<&gtk::Window>)
             .expect("export");
         assert!(matches!(outcome, gtk::PrintOperationResult::Apply));
+        assert_eq!(draw_failure.get(), None);
 
         let bytes = std::fs::read(&path).expect("exported pdf");
         std::fs::remove_file(&path).unwrap();
@@ -1201,6 +1287,114 @@ mod tests {
         let contains = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
         assert!(contains(b"/Subtype /Image"), "no image on the page");
         assert!(contains(b"/Width 400") && contains(b"/Height 200"));
+    }
+
+    /// The longest side cairo will make an image surface for.
+    const CAIRO_HARD_LIMIT: i32 = 32_767;
+
+    #[test]
+    fn images_too_long_for_cairo_are_scaled_to_the_print_limit() {
+        // Whatever fits is left alone, the limit itself included.
+        assert_eq!(cairo_safe_size(1920, 1080), (1920, 1080));
+        assert_eq!(cairo_safe_size(PRINT_MAX_EDGE, 200), (PRINT_MAX_EDGE, 200));
+        assert_eq!(cairo_safe_size(200, PRINT_MAX_EDGE), (200, PRINT_MAX_EDGE));
+
+        // Past it, the longer side lands exactly on the limit and the
+        // other follows in proportion — whichever side that is.
+        assert_eq!(
+            cairo_safe_size(PRINT_MAX_EDGE + 1, 200),
+            (PRINT_MAX_EDGE, 200)
+        );
+        assert_eq!(cairo_safe_size(1920, 40_000), (1536, PRINT_MAX_EDGE));
+        assert_eq!(cairo_safe_size(40_000, 1920), (PRINT_MAX_EDGE, 1536));
+        assert_eq!(
+            cairo_safe_size(64_000, 64_000),
+            (PRINT_MAX_EDGE, PRINT_MAX_EDGE)
+        );
+
+        // An image cairo could still hold, but not sample to its end,
+        // is scaled as well.
+        assert_eq!(cairo_safe_size(100, CAIRO_HARD_LIMIT), (98, PRINT_MAX_EDGE));
+
+        // A sliver is never scaled away to nothing.
+        assert_eq!(cairo_safe_size(1, 1_000_000), (1, PRINT_MAX_EDGE));
+    }
+
+    /// Cairo itself, no display needed: the image as captured is more
+    /// than it will take, and that has to come back as an error rather
+    /// than as a page that silently stays empty. The print copy of the
+    /// same image draws, and its paint really is on the surface — on a
+    /// raster one, which is the target that is fussiest about how long
+    /// a source may be.
+    #[test]
+    fn the_print_copy_draws_where_the_original_is_an_error() {
+        let image = Pixbuf::new(Colorspace::Rgb, true, 8, 16, CAIRO_HARD_LIMIT + 1).unwrap();
+        image.fill(0xd23a2aff);
+        let mut surface = cairo::ImageSurface::create(cairo::Format::Rgb24, 8, 64).unwrap();
+        let place = (0.0, 0.0, 8.0, 64.0);
+
+        let cr = cairo::Context::new(&surface).unwrap();
+        let unscaled = flatten_on_white(&image);
+        assert!(draw_image(&cr, &unscaled, place, false, None).is_err());
+        drop(cr);
+
+        let copy = print_copy(&image).expect("print copy");
+        assert_eq!((copy.width(), copy.height()), (16, PRINT_MAX_EDGE));
+        assert!(!copy.has_alpha());
+        let cr = cairo::Context::new(&surface).unwrap();
+        draw_image(&cr, &copy, place, false, None).expect("the print copy draws");
+        drop(cr);
+
+        // The middle pixel, stored as native-endian 0x00RRGGBB.
+        let offset = 32 * surface.stride() as usize + 4 * 4;
+        let data = surface.data().expect("surface data");
+        let pixel = u32::from_ne_bytes([
+            data[offset],
+            data[offset + 1],
+            data[offset + 2],
+            data[offset + 3],
+        ]);
+        let channels = [(pixel >> 16) & 0xff, (pixel >> 8) & 0xff, pixel & 0xff];
+        for (channel, expected) in channels.into_iter().zip([0xd2_u32, 0x3a, 0x2a]) {
+            assert!(channel.abs_diff(expected) <= 2, "{pixel:#08x}");
+        }
+    }
+
+    /// The other half, through GTK's own print plumbing: a page that
+    /// cannot be drawn must stop the job and leave the error where
+    /// `run_print` looks for it, not come back as a finished print.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored"]
+    fn a_page_that_cannot_be_drawn_stops_the_job_and_is_reported() {
+        gtk::init().expect("gtk init");
+        let image = Pixbuf::new(Colorspace::Rgb, false, 8, 16, CAIRO_HARD_LIMIT + 1).unwrap();
+        image.fill(0xd23a2aff);
+
+        let page = PageSetup::new();
+        page.set_paper_size_and_default_margins(&PaperSize::new(Some("iso_a4")));
+        let layout = Layout {
+            page,
+            image: Placement {
+                image_px: (16.0, f64::from(CAIRO_HARD_LIMIT + 1)),
+                ..placement()
+            },
+        };
+
+        let path = std::env::temp_dir().join(format!(
+            "tensaku-print-failure-test-{}.pdf",
+            std::process::id()
+        ));
+        // Deliberately the image itself, not its print copy.
+        let (operation, draw_failure) = build_operation(&layout, &image);
+        operation.set_export_filename(&path);
+        let outcome = operation.run(gtk::PrintOperationAction::Export, None::<&gtk::Window>);
+        let _ = std::fs::remove_file(&path);
+
+        assert!(draw_failure.get().is_some(), "the failure went unreported");
+        assert!(
+            !matches!(outcome, Ok(gtk::PrintOperationResult::Apply)),
+            "an empty page counted as printed"
+        );
     }
 
     /// Closing the dialog has to free it — the window, its state, and
@@ -1218,7 +1412,7 @@ mod tests {
         let held_by_callback = Rc::new(());
         let (window, ui) = {
             let held = held_by_callback.clone();
-            build(&image, None, move || drop(held))
+            build(&image, None, move || drop(held)).expect("build the dialog")
         };
         let window_ref = window.downgrade();
         assert!(ui.upgrade().is_some(), "alive for as long as the window");
