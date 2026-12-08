@@ -1105,7 +1105,8 @@ impl Drawable for Text {
         {
             // GTK TextBuffer offsets are char-based; the visual map and
             // line ranges work in bytes.
-            let sel_start = Self::byte_index_from_char_index(text, sel_start_iter.offset() as usize);
+            let sel_start =
+                Self::byte_index_from_char_index(text, sel_start_iter.offset() as usize);
             let sel_end = Self::byte_index_from_char_index(text, sel_end_iter.offset() as usize);
 
             for (line_idx, line) in line_layouts.iter().enumerate() {
