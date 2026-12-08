@@ -366,11 +366,13 @@ margins as a dashed guide, and the image on it. The right side is the layout:
 - **Paper** — click the paper button for the system page setup (paper size, orientation,
   margins, and any printer-specific sizes). Orientation and a single margin, applied to
   all four sides, are also right there in the panel. The margin starts at the widest one
-  the page setup asks for, so the image never lands in the printer's unprintable border.
-- **Size** — *Fit to page*, *Fill page* (covers the sheet, clipping the overflow),
-  *Actual size*, or *Custom*. Scale, printed width and printed height are all live and
-  linked; editing any of them switches to Custom. *Actual size* is the image at 96 dpi —
-  screenshot pixels at the size they had on screen. **Rotate 90°** turns the image on the
+  the page setup asks for. With the default page setup that is GTK's standard margin for
+  the paper, not a figure from your printer, so widen it if the printer clips the edges.
+- **Size** — *Fit to page*, *Fill page* (covers the area inside the margins, clipping the
+  overflow), *Actual size*, or *Custom*. Scale, printed width and printed height are all
+  live and linked; editing any of them switches to Custom. *Actual size* is the image at
+  96 dpi — each pixel 1/96 inch on paper, so a capture from a 2× display comes out about
+  twice as large as it looked on screen. **Rotate 90°** turns the image on the
   sheet without changing the paper's own orientation.
 - **Position** — the nine anchors place the image inside the margins, or drag it
   anywhere on the sheet in the preview. The readout underneath gives the printed size in
@@ -379,8 +381,10 @@ margins as a dashed guide, and the image on it. The right side is the layout:
 <kbd>Enter</kbd> (or **Print…**) hands the job to the system print dialog, where the
 printer, copies and quality are chosen — including *Print to File* for a PDF. The
 placement is recalculated against whatever paper that dialog ends up with, so changing
-paper there still lands correctly on the sheet. Printer and paper choices are remembered
-for the rest of the session.
+paper there still lands correctly on the sheet. After a print, the printer and its
+settings, and the paper, orientation, and margin set in the preview, are remembered for
+the rest of the session. Paper changed only in the system dialog is not carried back to
+the preview.
 
 ### Preferences Dialog
 
