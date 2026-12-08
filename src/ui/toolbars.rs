@@ -2463,6 +2463,9 @@ const SWATCH_PIXBUF_SIZE: i32 = 40;
 /// the displayed swatch matches `.color-slot-empty`'s 4px CSS radius
 /// once scaled to its on-screen size (~20px).
 const SWATCH_PIXBUF_RADIUS: f64 = 8.0;
+/// Width of a solid swatch's outline in pixbuf pixels: about one pixel
+/// on screen once the 40 px source is scaled to its ~20 px display size.
+const SWATCH_OUTLINE_WIDTH: f64 = 2.0;
 
 /// Units used by the image-resize popover. Pixels = the literal
 /// target dimensions; Percent = a multiplier on the current image
@@ -2599,13 +2602,18 @@ fn create_icon_pixbuf(color: Color) -> Pixbuf {
     let h = size as f64;
     let r = SWATCH_PIXBUF_RADIUS;
     let pi = std::f64::consts::PI;
-    ctx.new_sub_path();
-    ctx.arc(w - r, r, r, -pi / 2.0, 0.0);
-    ctx.arc(w - r, h - r, r, 0.0, pi / 2.0);
-    ctx.arc(r, h - r, r, pi / 2.0, pi);
-    ctx.arc(r, r, r, pi, 3.0 * pi / 2.0);
-    ctx.close_path();
+    // The swatch's rounded square, pulled in by `inset` on every side.
+    let rounded_square = |inset: f64| {
+        let corner = r - inset;
+        ctx.new_sub_path();
+        ctx.arc(w - r, r, corner, -pi / 2.0, 0.0);
+        ctx.arc(w - r, h - r, corner, 0.0, pi / 2.0);
+        ctx.arc(r, h - r, corner, pi / 2.0, pi);
+        ctx.arc(r, r, corner, pi, 3.0 * pi / 2.0);
+        ctx.close_path();
+    };
 
+    rounded_square(0.0);
     ctx.set_source_rgba(
         color.r as f64 / 255.0,
         color.g as f64 / 255.0,
@@ -2613,6 +2621,17 @@ fn create_icon_pixbuf(color: Color) -> Pixbuf {
         color.a as f64 / 255.0,
     );
     ctx.fill().expect("fill swatch");
+
+    // A fill with no edge disappears when it matches what is behind it:
+    // white on a light toolbar, near-black on a dark one. Mid-gray stands
+    // out from both, so every swatch gets a mid-gray edge. The transparent
+    // swatch's hairline of translucent black is too faint for this once
+    // scaled down, and cannot show around a dark color at all. The line
+    // is pulled in by half its width so none of it falls off the pixbuf.
+    rounded_square(SWATCH_OUTLINE_WIDTH / 2.0);
+    ctx.set_source_rgba(0.5, 0.5, 0.5, 1.0);
+    ctx.set_line_width(SWATCH_OUTLINE_WIDTH);
+    ctx.stroke().expect("stroke swatch outline");
     drop(ctx);
 
     gdk::pixbuf_get_from_surface(&surface, 0, 0, size, size).expect("swatch surface → pixbuf")
