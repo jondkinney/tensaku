@@ -10,7 +10,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::f64::consts::FRAC_PI_2;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use relm4::gtk;
 use relm4::gtk::cairo;
@@ -524,6 +524,18 @@ fn section(title: &str) -> gtk::Label {
 /// printing, so whatever the caller queues behind a print waits for a
 /// print that actually happened.
 pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnce() + 'static) {
+    let (window, _) = build(image, parent, on_printed);
+    window.present();
+}
+
+/// Build the dialog without showing it. Also returns a weak handle on
+/// its state, which is how the teardown test sees that closing the
+/// window frees everything.
+fn build(
+    image: &Pixbuf,
+    parent: Option<&gtk::Window>,
+    on_printed: impl FnOnce() + 'static,
+) -> (gtk::Window, Weak<Ui>) {
     let print_image = flatten_on_white(image);
     let preview_image = preview_copy(&print_image);
     let image_px = (
@@ -702,15 +714,27 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
     window.set_child(Some(&root));
 
     // --- behavior -------------------------------------------------
+    // The `Ui` holds the widgets, so a handler on one of them that held
+    // the `Ui` back would be a cycle keeping the whole dialog — and the
+    // full-size image — alive after it closed. Every handler takes a
+    // weak reference instead, to the `Ui` and to the window alike; the
+    // one strong reference is the window's own, further down.
     {
-        let ui = ui.clone();
-        preview.set_draw_func(move |_, cr, width, height| draw_preview(&ui, cr, width, height));
+        let ui = Rc::downgrade(&ui);
+        preview.set_draw_func(move |_, cr, width, height| {
+            if let Some(ui) = ui.upgrade() {
+                draw_preview(&ui, cr, width, height);
+            }
+        });
     }
 
     let drag = gtk::GestureDrag::new();
     {
-        let ui = ui.clone();
+        let ui = Rc::downgrade(&ui);
         drag.connect_drag_begin(move |_, _, _| {
+            let Some(ui) = ui.upgrade() else {
+                return;
+            };
             let start = {
                 let layout = ui.layout.borrow();
                 let (pw, ph) = layout.page_size();
@@ -721,8 +745,11 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
         });
     }
     {
-        let ui = ui.clone();
+        let ui = Rc::downgrade(&ui);
         drag.connect_drag_update(move |_, dx, dy| {
+            let Some(ui) = ui.upgrade() else {
+                return;
+            };
             let (_, _, scale) = ui.view.get();
             if scale <= 0.0 {
                 return;
@@ -739,9 +766,12 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
     preview.add_controller(drag);
 
     {
-        let ui = ui.clone();
-        let window = window.clone();
+        let ui = Rc::downgrade(&ui);
+        let window = window.downgrade();
         paper_button.connect_clicked(move |_| {
+            let (Some(ui), Some(window)) = (ui.upgrade(), window.upgrade()) else {
+                return;
+            };
             let settings = LAST_SETTINGS
                 .with(|slot| slot.borrow().clone())
                 .unwrap_or_default();
@@ -759,8 +789,11 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
     }
 
     {
-        let ui = ui.clone();
+        let ui = Rc::downgrade(&ui);
         orientation.connect_selected_notify(move |dropdown| {
+            let Some(ui) = ui.upgrade() else {
+                return;
+            };
             if ui.syncing.get() {
                 return;
             }
@@ -780,8 +813,11 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
     }
 
     {
-        let ui = ui.clone();
+        let ui = Rc::downgrade(&ui);
         fit.connect_selected_notify(move |dropdown| {
+            let Some(ui) = ui.upgrade() else {
+                return;
+            };
             if ui.syncing.get() {
                 return;
             }
@@ -802,8 +838,11 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
     }
 
     {
-        let ui = ui.clone();
+        let ui = Rc::downgrade(&ui);
         scale.connect_value_changed(move |spin| {
+            let Some(ui) = ui.upgrade() else {
+                return;
+            };
             if ui.syncing.get() {
                 return;
             }
@@ -822,8 +861,11 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
     }
 
     {
-        let ui = ui.clone();
+        let ui = Rc::downgrade(&ui);
         width_mm.connect_value_changed(move |spin| {
+            let Some(ui) = ui.upgrade() else {
+                return;
+            };
             if ui.syncing.get() {
                 return;
             }
@@ -846,8 +888,11 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
     }
 
     {
-        let ui = ui.clone();
+        let ui = Rc::downgrade(&ui);
         height_mm.connect_value_changed(move |spin| {
+            let Some(ui) = ui.upgrade() else {
+                return;
+            };
             if ui.syncing.get() {
                 return;
             }
@@ -870,8 +915,11 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
     }
 
     {
-        let ui = ui.clone();
+        let ui = Rc::downgrade(&ui);
         margin.connect_value_changed(move |spin| {
+            let Some(ui) = ui.upgrade() else {
+                return;
+            };
             if ui.syncing.get() {
                 return;
             }
@@ -888,8 +936,11 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
     }
 
     {
-        let ui = ui.clone();
+        let ui = Rc::downgrade(&ui);
         rotate.connect_toggled(move |button| {
+            let Some(ui) = ui.upgrade() else {
+                return;
+            };
             if ui.syncing.get() {
                 return;
             }
@@ -903,9 +954,12 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
     }
 
     for (index, button) in align_buttons.iter().enumerate() {
-        let ui = ui.clone();
+        let ui = Rc::downgrade(&ui);
         let anchor = ((index % 3) as f64 * 0.5, (index / 3) as f64 * 0.5);
         button.connect_toggled(move |button| {
+            let Some(ui) = ui.upgrade() else {
+                return;
+            };
             if ui.syncing.get() {
                 return;
             }
@@ -922,14 +976,21 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
     }
 
     {
-        let window = window.clone();
-        cancel_button.connect_clicked(move |_| window.close());
+        let window = window.downgrade();
+        cancel_button.connect_clicked(move |_| {
+            if let Some(window) = window.upgrade() {
+                window.close();
+            }
+        });
     }
 
     {
-        let ui = ui.clone();
-        let window = window.clone();
+        let ui = Rc::downgrade(&ui);
+        let window = window.downgrade();
         print_button.connect_clicked(move |_| {
+            let (Some(ui), Some(window)) = (ui.upgrade(), window.upgrade()) else {
+                return;
+            };
             let layout = ui.layout.borrow().clone();
             if run_print(&window, &layout, &ui.print_image) {
                 // Taken out first, so the borrow is over before it runs.
@@ -943,26 +1004,19 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
     }
 
     {
-        let window_for_keys = window.clone();
+        let window_for_keys = window.downgrade();
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed(move |_, key, _, modifiers| {
-            if key == gdk::Key::Escape && modifiers.is_empty() {
-                window_for_keys.close();
+            if key == gdk::Key::Escape
+                && modifiers.is_empty()
+                && let Some(window) = window_for_keys.upgrade()
+            {
+                window.close();
                 return gtk::glib::Propagation::Stop;
             }
             gtk::glib::Propagation::Proceed
         });
         window.add_controller(keys);
-    }
-
-    // The draw closure holds the `Ui`, which holds the drawing area —
-    // a cycle that would outlive the dialog. Drop it on close.
-    {
-        let preview = preview.clone();
-        window.connect_close_request(move |_| {
-            preview.set_draw_func(|_, _, _, _| {});
-            gtk::glib::Propagation::Proceed
-        });
     }
 
     // Enter prints, the way it confirms any other dialog. Focus has to
@@ -974,7 +1028,18 @@ pub fn open(image: &Pixbuf, parent: Option<&gtk::Window>, on_printed: impl FnOnc
     gtk::prelude::GtkWindowExt::set_focus(&window, Some(&print_button));
 
     refresh(&ui);
-    window.present();
+
+    // The window owns the `Ui`: this handler holds the one strong
+    // reference, and gives it up when the window is destroyed — or, if
+    // that signal never comes, when GTK frees the handler with the
+    // window. Nothing here refers back to the window, so no cycle.
+    let weak_ui = Rc::downgrade(&ui);
+    let owned_ui = RefCell::new(Some(ui));
+    window.connect_destroy(move |_| {
+        owned_ui.borrow_mut().take();
+    });
+
+    (window, weak_ui)
 }
 
 #[cfg(test)]
@@ -1136,6 +1201,42 @@ mod tests {
         let contains = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
         assert!(contains(b"/Subtype /Image"), "no image on the page");
         assert!(contains(b"/Width 400") && contains(b"/Height 200"));
+    }
+
+    /// Closing the dialog has to free it — the window, its state, and
+    /// with that the full-size image and whatever the caller's callback
+    /// holds. A handler keeping a strong reference to either would
+    /// leave all three alive. The dialog is built but never presented,
+    /// so nothing is put on screen.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored"]
+    fn destroying_the_dialog_frees_its_state() {
+        gtk::init().expect("gtk init");
+        let image = Pixbuf::new(Colorspace::Rgb, true, 8, 400, 200).unwrap();
+        image.fill(0xd23a2aff);
+
+        let held_by_callback = Rc::new(());
+        let (window, ui) = {
+            let held = held_by_callback.clone();
+            build(&image, None, move || drop(held))
+        };
+        let window_ref = window.downgrade();
+        assert!(ui.upgrade().is_some(), "alive for as long as the window");
+        assert_eq!(Rc::strong_count(&held_by_callback), 2);
+
+        window.destroy();
+        drop(window);
+        // Let anything GTK deferred run before judging what is left.
+        let context = gtk::glib::MainContext::default();
+        while context.iteration(false) {}
+
+        assert!(window_ref.upgrade().is_none(), "the window was kept");
+        assert!(ui.upgrade().is_none(), "the dialog state was kept");
+        assert_eq!(
+            Rc::strong_count(&held_by_callback),
+            1,
+            "the callback was kept"
+        );
     }
 
     #[test]
