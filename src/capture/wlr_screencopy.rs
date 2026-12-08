@@ -13,6 +13,7 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 };
 
 use super::Rect;
+use super::orientation;
 use super::outputs::OutputTracker;
 
 struct CaptureState {
@@ -71,8 +72,15 @@ pub fn capture(region: Option<Rect>, output_name: Option<&str>) -> Result<Pixbuf
     event_queue
         .roundtrip(&mut state)
         .context("roundtrip for wl_output info")?;
-    let (output, _) = state.outputs.select(output_name)?;
+    let (output, output_info) = state.outputs.select(output_name)?;
     let output = output.clone();
+    let transform = output_info.transform();
+    // The shape the capture has when it is the right way up: the region as
+    // asked for, or the whole output as it appears on the screen.
+    let upright_shape = match region {
+        Some(r) => Some((r.width, r.height)),
+        None => output_info.upright_mode(),
+    };
 
     // Request capture. Cursor not included (overlay_cursor = 0).
     let frame = match region {
@@ -136,7 +144,22 @@ pub fn capture(region: Option<Rect>, output_name: Option<&str>) -> Result<Pixbuf
     }
 
     // Read the pixels back from the pool now that Ready has been received.
-    let pixbuf = to_pixbuf(&pool.mmap()[..pool_size], &info)?;
+    let rgba = to_rgba(&pool.mmap()[..pool_size], &info)?;
+    let (width, height) = (info.width as usize, info.height as usize);
+    // A rotated or mirrored output: some compositors deliver the panel's
+    // own buffer and leave the turning to the client.
+    let (rgba, width, height) = if transform != wl_output::Transform::Normal
+        && orientation::needs_turning(
+            transform,
+            upright_shape,
+            (info.width, info.height),
+            orientation::compositor_delivers_upright_frames(),
+        ) {
+        orientation::turn_upright(&rgba, width, height, transform)
+    } else {
+        (rgba, width, height)
+    };
+    let pixbuf = pixbuf_from_rgba(rgba, width, height);
 
     // Cleanup.
     buffer.destroy();
@@ -145,7 +168,8 @@ pub fn capture(region: Option<Rect>, output_name: Option<&str>) -> Result<Pixbuf
     Ok(pixbuf)
 }
 
-fn to_pixbuf(canvas: &[u8], info: &ShmBufferInfo) -> Result<Pixbuf> {
+/// The frame as tightly packed, opaque RGBA rows.
+fn to_rgba(canvas: &[u8], info: &ShmBufferInfo) -> Result<Vec<u8>> {
     let width = info.width as usize;
     let height = info.height as usize;
     let stride = info.stride as usize;
@@ -178,15 +202,29 @@ fn to_pixbuf(canvas: &[u8], info: &ShmBufferInfo) -> Result<Pixbuf> {
         }
     }
 
+    Ok(rgba)
+}
+
+fn pixbuf_from_rgba(rgba: Vec<u8>, width: usize, height: usize) -> Pixbuf {
     let bytes = Bytes::from_owned(rgba);
-    Ok(Pixbuf::from_bytes(
+    Pixbuf::from_bytes(
         &bytes,
         Colorspace::Rgb,
         true, // has_alpha
         8,    // bits_per_sample
-        info.width as i32,
-        info.height as i32,
-        (info.width * 4) as i32, // rowstride (packed)
+        width as i32,
+        height as i32,
+        (width * 4) as i32, // rowstride (packed)
+    )
+}
+
+#[cfg(test)]
+fn to_pixbuf(canvas: &[u8], info: &ShmBufferInfo) -> Result<Pixbuf> {
+    let rgba = to_rgba(canvas, info)?;
+    Ok(pixbuf_from_rgba(
+        rgba,
+        info.width as usize,
+        info.height as usize,
     ))
 }
 

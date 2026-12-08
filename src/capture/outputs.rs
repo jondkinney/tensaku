@@ -4,8 +4,9 @@
 //! global happened to be advertised first, which is only correct on a
 //! single-monitor desktop. The overlay knows which monitor it covers (its
 //! connector name, e.g. `DP-3`); this tracker binds every output, collects
-//! their `name` and current `mode`, and hands back the matching proxy so
-//! captures and pointer warps target the same screen the user selected on.
+//! their `name`, current `mode`, and transform, and hands back the matching
+//! proxy so captures and pointer warps target the same screen the user
+//! selected on, the right way up.
 
 use anyhow::{Context, Result};
 use wayland_client::globals::GlobalList;
@@ -16,8 +17,30 @@ use wayland_client::{Dispatch, Proxy, QueueHandle, WEnum};
 pub struct OutputInfo {
     /// Connector name from `wl_output.name` (v4+); `None` on older compositors.
     pub name: Option<String>,
-    /// Current mode in physical pixels.
+    /// Current mode in physical pixels, as the panel is built: a monitor
+    /// turned to portrait still reports its landscape mode here.
     pub mode: Option<(i32, i32)>,
+    /// How the compositor turns or mirrors its picture to suit the way the
+    /// panel is mounted, from `wl_output.geometry`.
+    pub transform: Option<wl_output::Transform>,
+}
+
+impl OutputInfo {
+    /// The output's transform, `Normal` when the compositor sent none.
+    pub fn transform(&self) -> wl_output::Transform {
+        self.transform.unwrap_or(wl_output::Transform::Normal)
+    }
+
+    /// The mode as it appears on the screen: width and height swapped on
+    /// an output turned a quarter turn.
+    pub fn upright_mode(&self) -> Option<(i32, i32)> {
+        let (width, height) = self.mode?;
+        Some(if super::orientation::is_quarter_turn(self.transform()) {
+            (height, width)
+        } else {
+            (width, height)
+        })
+    }
 }
 
 #[derive(Default)]
@@ -62,6 +85,10 @@ impl OutputTracker {
                 height,
                 ..
             } if flags.contains(wl_output::Mode::Current) => info.mode = Some((width, height)),
+            wl_output::Event::Geometry {
+                transform: WEnum::Value(transform),
+                ..
+            } => info.transform = Some(transform),
             _ => {}
         }
     }
@@ -89,5 +116,58 @@ impl OutputTracker {
                 Ok((first, first_info))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn output(mode: (i32, i32), transform: Option<wl_output::Transform>) -> OutputInfo {
+        OutputInfo {
+            name: Some("DP-1".into()),
+            mode: Some(mode),
+            transform,
+        }
+    }
+
+    /// A 1920x1080 panel turned to portrait still reports a 1920x1080
+    /// mode. Pointer warps and whole-output captures need the size it has
+    /// on the screen.
+    #[test]
+    fn a_quarter_turned_output_is_taller_than_its_mode() {
+        use wl_output::Transform;
+        for transform in [
+            Transform::_90,
+            Transform::_270,
+            Transform::Flipped90,
+            Transform::Flipped270,
+        ] {
+            assert_eq!(
+                output((1920, 1080), Some(transform)).upright_mode(),
+                Some((1080, 1920)),
+                "{transform:?}"
+            );
+        }
+        for transform in [
+            Transform::Normal,
+            Transform::_180,
+            Transform::Flipped,
+            Transform::Flipped180,
+        ] {
+            assert_eq!(
+                output((1920, 1080), Some(transform)).upright_mode(),
+                Some((1920, 1080)),
+                "{transform:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_output_that_sent_no_transform_is_not_turned() {
+        let info = output((1920, 1080), None);
+        assert_eq!(info.transform(), wl_output::Transform::Normal);
+        assert_eq!(info.upright_mode(), Some((1920, 1080)));
+        assert_eq!(OutputInfo::default().upright_mode(), None);
     }
 }
