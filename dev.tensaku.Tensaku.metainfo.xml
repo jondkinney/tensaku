@@ -36,6 +36,27 @@
        Version history section on the listing page; the latest
        release is the only one strictly required. -->
   <releases>
+    <release version="0.29.1" date="2026-12-08">
+      <description>
+        <p>Added:</p>
+        <ul>
+          <li>Record each panic in `panic.log` in the state directory (`~/.local/state/tensaku/` by default), so a crash report can include the first panic even when Tensaku was started without a terminal. (#51)</li>
+        </ul>
+        <p>Changed:</p>
+        <ul>
+          <li>The README and the `--install-desktop` help now say `cargo install --locked tensaku`. Cargo older than 1.100 ignores the packaged lockfile and fails on a yanked dependency. (#71)</li>
+        </ul>
+        <p>Fixed:</p>
+        <ul>
+          <li>Stop reloading Hyprland on every launch. Tensaku rewrote its shortcut drop-in at each start even when nothing had changed, and Hyprland reloads its whole config when a file it has loaded is written. That could blank the screens and reset a display scale on every screenshot. (#74)</li>
+          <li>Match keyboard shortcuts while Caps Lock is on. (#61, #62)</li>
+          <li>Apply an image&#x27;s embedded EXIF orientation when opening it, so photos open the right way up. (#63)</li>
+          <li>Size wlr-screencopy buffers exactly. niri 26.04 rejects a larger pool, which made captures fail there. (#72)</li>
+          <li>Show the toolbar icons when a hicolor `index.theme` earlier in the icon search path leaves out the folder the bundled icons are in. (#66, #67)</li>
+          <li>Outline color swatches, so that white stays visible on a light toolbar and near-black on a dark one. (#59)</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.29.0" date="2026-09-05">
       <description>
         <p>Added:</p>
