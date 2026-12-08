@@ -173,8 +173,21 @@ fn persist(chord: &str, cmd: &str) -> bool {
     if std::fs::create_dir_all(dir).is_err() {
         return false;
     }
-    let contents = dropin_contents(chord, cmd);
-    std::fs::write(&path, contents).is_ok()
+    write_if_changed(&path, &dropin_contents(chord, cmd))
+}
+
+/// Write `contents` to `path` unless the file already holds exactly that.
+///
+/// Hyprland reloads its whole config when a file it has loaded is written,
+/// even with the same bytes. Tensaku reconciles the saved shortcut at every
+/// start, so an unconditional write reloaded the compositor on every launch:
+/// monitor rules were applied again (a mode change and a black flash when the
+/// live layout differed from the saved one) and every bind was rebuilt.
+fn write_if_changed(path: &std::path::Path, contents: &str) -> bool {
+    if std::fs::read_to_string(path).is_ok_and(|current| current == contents) {
+        return true;
+    }
+    std::fs::write(path, contents).is_ok()
 }
 
 /// The body of the managed drop-in: re-bind the chord on every Hyprland
@@ -320,6 +333,42 @@ mod tests {
     #[test]
     fn lua_escape_handles_quotes_and_backslashes() {
         assert_eq!(lua_escape(r#"a"b\c"#), r#"a\"b\\c"#);
+    }
+
+    #[test]
+    fn an_unchanged_dropin_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("tensaku-dropin-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tensaku.lua");
+
+        assert!(
+            write_if_changed(&path, "first\n"),
+            "a missing file is written"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first\n");
+
+        // Read-only, so a write would fail: the same contents must not try one.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert!(
+            write_if_changed(&path, "first\n"),
+            "the same contents count as written"
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            before
+        );
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(
+            write_if_changed(&path, "second\n"),
+            "new contents are written"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second\n");
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
