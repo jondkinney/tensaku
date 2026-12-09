@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0](https://github.com/jondkinney/tensaku/compare/v0.29.2...v0.30.0) - 2026-12-09
+
+### Added
+
+- bidi-aware caret, selection, and glyph geometry in the text tool
+- append Arabic-capable script fallback fonts to the text font stack
+- *(print)* add a print button with a page-layout preview
+- *(capture)* copy the raw capture to the clipboard as soon as the region is picked
+
+### Fixed
+
+- *(hyprland)* clear the scroll-capture chord under every modifier order
+- *(print)* answer the print dialog's Preview button from our own preview
+- *(print)* accept print as an action on the command line
+- *(print)* keep the typed margin through Page Setup and across reopen
+- *(print)* do not report a print when the dialog's Preview was used
+- *(print)* scale images too long for cairo and report undrawable pages
+- *(print)* free the preview dialog and its image when it closes
+- *(print)* run the rest of an action chain after the print, not under it
+- *(text)* skip Arabic fallback families that are not installed
+- *(toolbar)* show the selected color's ring on light themes
+- vendor femtovg 0.25.0 with complex-script shaping fixes
+
+### Other
+
+- *(print)* correct four claims in the printing section
+- Merge PR #60 (feat(print): print preview with the image placed on the sheet) into integration/prs-58-60-70
+- update star history chart
+- hold femtovg at exactly 0.25.0
+- *(text)* format the selection offset lines
+- Merge PR #70 (Arabic / RTL text support in the text tool) into integration/prs-58-60-70
+- Merge PR #58 (feat(capture): copy the raw capture to the clipboard as soon as the region is picked) into integration/prs-58-60-70
+
 ## [0.29.2](https://github.com/jondkinney/tensaku/compare/v0.29.1...v0.29.2) - 2026-12-08
 
 ### Fixed
