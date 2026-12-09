@@ -11,34 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- bidi-aware caret, selection, and glyph geometry in the text tool
-- append Arabic-capable script fallback fonts to the text font stack
-- *(print)* add a print button with a page-layout preview
-- *(capture)* copy the raw capture to the clipboard as soon as the region is picked
+- Print from Tensaku. Ctrl+Shift+P, or the printer button in the top toolbar, opens a preview of the sheet where you set the paper, orientation, and margin, size the image (fit, fill, actual size, or a custom scale), and place it by anchor or by dragging. Enter hands the job to the system print dialog, which also offers Print to File for a PDF. `print` is a new action for `--actions-on-enter` and the other action lists. (#60)
+- Write Arabic in the text tool. Letters join and run right to left, the caret and the selection follow the text through lines that mix Arabic and Latin, and an installed Arabic font stands in when the chosen font has no Arabic glyphs. (#70)
+- Copy a capture to the clipboard the moment the region is picked, with `--capture --auto-copy`. On its own `--auto-copy` copies after every annotation change; with `--capture` it now also copies the untouched capture straight away. (#58)
+
+### Changed
+
+- Hold the `femtovg` drawing library at exactly 0.25.0 and build against a copy in `vendor/femtovg` with two text-shaping fixes that Arabic needs. The AUR packages, the Flatpak, and the release tarballs are built from the repository and have the fixes. `cargo install tensaku` builds against the published femtovg 0.25.0, which lacks them, so Arabic text may be shaped incorrectly in that build. (#70)
 
 ### Fixed
 
-- *(hyprland)* clear the scroll-capture chord under every modifier order
-- *(print)* answer the print dialog's Preview button from our own preview
-- *(print)* accept print as an action on the command line
-- *(print)* keep the typed margin through Page Setup and across reopen
-- *(print)* do not report a print when the dialog's Preview was used
-- *(print)* scale images too long for cairo and report undrawable pages
-- *(print)* free the preview dialog and its image when it closes
-- *(print)* run the rest of an action chain after the print, not under it
-- *(text)* skip Arabic fallback families that are not installed
-- *(toolbar)* show the selected color's ring on light themes
-- vendor femtovg 0.25.0 with complex-script shaping fixes
-
-### Other
-
-- *(print)* correct four claims in the printing section
-- Merge PR #60 (feat(print): print preview with the image placed on the sheet) into integration/prs-58-60-70
-- update star history chart
-- hold femtovg at exactly 0.25.0
-- *(text)* format the selection offset lines
-- Merge PR #70 (Arabic / RTL text support in the text tool) into integration/prs-58-60-70
-- Merge PR #58 (feat(capture): copy the raw capture to the clipboard as soon as the region is picked) into integration/prs-58-60-70
+- Run only the scroll capture from its shortcut on Omarchy. When the shortcut was recorded on keys that Omarchy already binds, one press also ran Omarchy's command: with all four modifiers + C it opened the screen-recording picker along with the capture. Tensaku cleared the keys with the modifiers written in a different order from Omarchy's, and Hyprland only removes a binding that is written the same way. A recorded shortcut is repaired at the next start, and Hyprland reloads its config once when that happens. (#82)
+- Show the ring around the selected color on light themes. It was white, so it disappeared around a white swatch. (#59)
 
 ## [0.29.2](https://github.com/jondkinney/tensaku/compare/v0.29.1...v0.29.2) - 2026-12-08
 
