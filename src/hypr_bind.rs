@@ -20,6 +20,10 @@
 //!
 //! Input chords are in the recorder's canonical `CTRL+SHIFT+ALT+SUPER+KEY`
 //! form (see [`crate::chord_capture`]).
+//!
+//! Clearing the chord before binding it takes more than one `hl.unbind`:
+//! Hyprland matches an unbind against the text a binding was written with,
+//! so the modifiers are tried in every order (see `lua_chord_orderings`).
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -130,22 +134,34 @@ fn register_live(chord: &str, cmd: &str) -> bool {
     if !in_hyprland() {
         return false;
     }
-    let lua = format!(
-        "hl.unbind(\"{chord}\"); hl.bind(\"{chord}\", hl.dsp.exec_cmd(\"{cmd}\"), {{description = \"{desc}\"}})",
-        chord = lua_escape(&lua_chord(chord)),
-        cmd = lua_escape(cmd),
-        desc = lua_escape(DESCRIPTION),
-    );
-    if hyprctl_ok(&["eval", &lua]) {
+    if hyprctl_ok(&["eval", &live_register_lua(chord, cmd)]) {
         return true;
     }
     // Legacy `.conf`-parser Hyprland: `keyword` works, `eval`/`hl` don't.
+    // Its unbind takes the modifiers as a mask, so their order is no matter.
     let (mods, key) = keyword_chord(chord);
     let _ = hyprctl_ok(&["keyword", "unbind", &format!("{mods}, {key}")]);
     hyprctl_ok(&["keyword", "bind", &format!("{mods}, {key}, exec, {cmd}")])
 }
 
+/// The Lua one `hyprctl eval` call runs to register the bind in a running
+/// session: clear the chord under every ordering of its modifiers, then
+/// bind it.
+fn live_register_lua(chord: &str, cmd: &str) -> String {
+    format!(
+        "{unbinds}; hl.bind(\"{chord}\", hl.dsp.exec_cmd(\"{cmd}\"), {{description = \"{desc}\"}})",
+        unbinds = lua_unbinds(chord).join("; "),
+        chord = lua_escape(&lua_chord(chord)),
+        cmd = lua_escape(cmd),
+        desc = lua_escape(DESCRIPTION),
+    )
+}
+
 /// Drop the bind from the running compositor (both syntaxes).
+///
+/// Only under Tensaku's own spelling, which is the bind it made. A bind on
+/// the same keys under another ordering is somebody else's, and clearing
+/// the shortcut is no reason to take that one away too.
 fn unregister_live(chord: &str) {
     if !in_hyprland() {
         return;
@@ -193,18 +209,28 @@ fn write_if_changed(path: &std::path::Path, contents: &str) -> bool {
 /// The body of the managed drop-in: re-bind the chord on every Hyprland
 /// start. Uses Omarchy's `o.bind` helper (available here because the
 /// toggles file is required after `default.hypr.omarchy` loads it), with
-/// an `hl.unbind` first so it cleanly overrides any prior bind on the
-/// same combo — matching Omarchy's documented override pattern.
+/// the chord cleared first (see [`lua_unbinds`]) so the bind replaces an
+/// earlier one on the same keys instead of joining it — Omarchy's
+/// documented override pattern.
 fn dropin_contents(chord: &str, cmd: &str) -> String {
-    let lua_chord = lua_escape(&lua_chord(chord));
+    let unbinds = lua_unbinds(chord);
+    let why_several = if unbinds.len() > 1 {
+        "-- hl.unbind only removes a binding whose keys are written the same way,\n\
+         -- so the shortcut is cleared under every ordering of its modifiers.\n"
+    } else {
+        ""
+    };
     format!(
         "-- Managed by Tensaku — do NOT edit by hand.\n\
          -- Regenerated when you change the scroll-capture shortcut in\n\
          -- Tensaku's Preferences, and removed when you clear it.\n\
          -- Auto-loaded every Hyprland start via Omarchy's\n\
          -- require(\"default.hypr.toggles\"); survives omarchy-refresh-hyprland.\n\
-         hl.unbind(\"{lua_chord}\")\n\
+         {why_several}\
+         {unbinds}\n\
          o.bind(\"{lua_chord}\", \"{desc}\", \"{cmd}\")\n",
+        unbinds = unbinds.join("\n"),
+        lua_chord = lua_escape(&lua_chord(chord)),
         desc = lua_escape(DESCRIPTION),
         cmd = lua_escape(cmd),
     )
@@ -237,6 +263,70 @@ fn lua_chord(chord: &str) -> String {
     let mut parts: Vec<String> = mods.iter().map(|m| (*m).to_string()).collect();
     parts.push(hypr_key(key));
     parts.join(" + ")
+}
+
+/// The most modifiers a chord is listed under every ordering of. The
+/// recorder produces at most four (24 orderings); a hand-edited state file
+/// could name more, and the count grows as a factorial.
+const MAX_REORDERED_MODIFIERS: usize = 4;
+
+/// Every spelling of `chord` a binding on it could have been written with:
+/// one per ordering of its modifiers, the recorder's own first.
+///
+/// `hl.unbind` does not compare the keys a binding stands for. It compares
+/// the text the binding was written with, ignoring only spaces and letter
+/// case (`CRegistry::normalizeDisplayKey` in Hyprland 0.57), so
+/// `hl.unbind("CTRL + SUPER + C")` leaves a `SUPER + CTRL + C` binding in
+/// place, and the chord then runs both commands. Omarchy writes its
+/// defaults `SUPER` first and the recorder writes `SUPER` last, so a single
+/// unbind never cleared an Omarchy default.
+///
+/// Still out of reach: a binding written with another name for the same
+/// key, such as `CONTROL` for `CTRL` or `code:54` for `C`.
+fn lua_chord_orderings(chord: &str) -> Vec<String> {
+    let (mods, key) = split_chord(chord);
+    let key = hypr_key(key);
+    let orders = if mods.len() <= MAX_REORDERED_MODIFIERS {
+        orderings(&mods)
+    } else {
+        vec![mods]
+    };
+    orders
+        .into_iter()
+        .map(|mods| {
+            let mut parts: Vec<String> = mods.iter().map(|m| (*m).to_string()).collect();
+            parts.push(key.clone());
+            parts.join(" + ")
+        })
+        .collect()
+}
+
+/// Every ordering of `items`, the given one first.
+fn orderings<'a>(items: &[&'a str]) -> Vec<Vec<&'a str>> {
+    if items.len() <= 1 {
+        return vec![items.to_vec()];
+    }
+    let mut all = Vec::new();
+    for (index, first) in items.iter().enumerate() {
+        let mut rest = items.to_vec();
+        rest.remove(index);
+        for tail in orderings(&rest) {
+            let mut order = Vec::with_capacity(items.len());
+            order.push(*first);
+            order.extend(tail);
+            all.push(order);
+        }
+    }
+    all
+}
+
+/// One `hl.unbind(...)` call per ordering of `chord`'s modifiers: together
+/// they clear the chord whichever way an earlier bind wrote it.
+fn lua_unbinds(chord: &str) -> Vec<String> {
+    lua_chord_orderings(chord)
+        .iter()
+        .map(|keys| format!("hl.unbind(\"{}\")", lua_escape(keys)))
+        .collect()
 }
 
 /// The legacy `keyword` form: `("MOD MOD", "Key")`.
@@ -375,9 +465,86 @@ mod tests {
     fn dropin_contents_rebinds_and_overrides() {
         let body = dropin_contents("SUPER+SHIFT+S", "/usr/bin/tensaku --scroll-capture");
         assert!(body.contains("hl.unbind(\"SUPER + SHIFT + S\")"));
+        assert!(body.contains("hl.unbind(\"SHIFT + SUPER + S\")"));
         assert!(body.contains(
             "o.bind(\"SUPER + SHIFT + S\", \"Tensaku scroll capture\", \"/usr/bin/tensaku --scroll-capture\")"
         ));
+    }
+
+    #[test]
+    fn a_chord_is_listed_under_every_ordering_of_its_modifiers() {
+        for (chord, count) in [
+            ("F5", 1),
+            ("SUPER+S", 1),
+            ("SUPER+SHIFT+S", 2),
+            ("CTRL+ALT+SUPER+ENTER", 6),
+            ("CTRL+SHIFT+ALT+SUPER+C", 24),
+        ] {
+            let orderings = lua_chord_orderings(chord);
+            assert_eq!(orderings.len(), count, "{chord}");
+            assert_eq!(
+                orderings[0],
+                lua_chord(chord),
+                "{chord}: own spelling first"
+            );
+            let distinct: std::collections::HashSet<&String> = orderings.iter().collect();
+            assert_eq!(distinct.len(), count, "{chord}: no ordering twice");
+        }
+        assert!(
+            lua_chord_orderings("CTRL+ALT+SUPER+ENTER")
+                .contains(&"SUPER + ALT + CTRL + Return".to_string()),
+            "the key is mapped in every ordering"
+        );
+    }
+
+    /// The recorder writes SUPER last and Omarchy writes it first, and
+    /// `hl.unbind` only removes a bind written the same way: with one unbind
+    /// in the recorder's order, Omarchy's default stayed on the chord and
+    /// one press ran both commands.
+    #[test]
+    fn the_dropin_clears_a_default_written_in_omarchys_order() {
+        let body = dropin_contents("CTRL+SHIFT+ALT+SUPER+C", "tensaku-scroll-capture");
+        let unbind = body
+            .find("hl.unbind(\"SUPER + SHIFT + CTRL + ALT + C\")")
+            .expect("Omarchy's spelling is cleared");
+        let bind = body
+            .find("o.bind(\"CTRL + SHIFT + ALT + SUPER + C\", ")
+            .expect("the chord is bound");
+        assert!(unbind < bind, "cleared before it is bound");
+        assert_eq!(body.matches("hl.unbind(").count(), 24);
+        assert_eq!(body.matches("o.bind(").count(), 1);
+        assert!(
+            body.rfind("hl.unbind(").unwrap() < bind,
+            "nothing is unbound after the bind, which would remove it"
+        );
+    }
+
+    #[test]
+    fn a_dropin_with_one_spelling_says_nothing_about_orderings() {
+        let body = dropin_contents("SUPER+S", "tensaku-scroll-capture");
+        assert_eq!(body.matches("hl.unbind(").count(), 1);
+        assert!(!body.contains("ordering"));
+        assert!(body.ends_with(
+            "hl.unbind(\"SUPER + S\")\no.bind(\"SUPER + S\", \"Tensaku scroll capture\", \"tensaku-scroll-capture\")\n"
+        ));
+    }
+
+    #[test]
+    fn live_registration_clears_every_ordering_before_binding() {
+        let lua = live_register_lua("CTRL+SHIFT+ALT+SUPER+C", "tensaku-scroll-capture");
+        let bind = lua
+            .find("hl.bind(\"CTRL + SHIFT + ALT + SUPER + C\", hl.dsp.exec_cmd(\"tensaku-scroll-capture\")")
+            .expect("the chord is bound");
+        assert_eq!(lua.matches("hl.unbind(").count(), 24);
+        assert!(lua.contains("hl.unbind(\"SUPER + SHIFT + CTRL + ALT + C\"); "));
+        assert!(lua.rfind("hl.unbind(").unwrap() < bind);
+        assert!(!lua.contains('\n'), "one line, for one hyprctl call");
+    }
+
+    #[test]
+    fn a_chord_with_too_many_modifiers_keeps_its_one_spelling() {
+        let orderings = lua_chord_orderings("A+B+C+D+E+X");
+        assert_eq!(orderings, vec!["A + B + C + D + E + X".to_string()]);
     }
 
     #[test]
