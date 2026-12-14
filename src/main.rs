@@ -1,10 +1,10 @@
 //! Tensaku — a modern screenshot annotation tool, forked from Satty.
 
 use configuration::{APP_CONFIG, Configuration};
+use std::fs;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio, exit};
 use std::sync::LazyLock;
-use std::{fs, ptr};
 use std::{io, time::Duration};
 
 use relm4::gtk::gdk_pixbuf::{Pixbuf, PixbufLoader};
@@ -36,6 +36,7 @@ mod configuration;
 mod desktop_install;
 mod display;
 mod doctor;
+mod epoxy;
 mod femtovg_area;
 mod glyph_font;
 mod hypr;
@@ -2195,21 +2196,8 @@ fn read_css_overrides() -> Option<String> {
 }
 
 fn load_gl() -> Result<()> {
-    // Load GL pointers from epoxy (GL context management library used by GTK).
-    #[cfg(target_os = "macos")]
-    let library = unsafe { libloading::os::unix::Library::new("libepoxy.0.dylib") }?;
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let library = unsafe { libloading::os::unix::Library::new("libepoxy.so.0") }?;
-    #[cfg(windows)]
-    let library = libloading::os::windows::Library::open_already_loaded("libepoxy-0.dll")
-        .or_else(|_| libloading::os::windows::Library::open_already_loaded("epoxy-0.dll"))?;
-
-    epoxy::load_with(|name| {
-        unsafe { library.get::<_>(name.as_bytes()) }
-            .map(|symbol| *symbol)
-            .unwrap_or(ptr::null())
-    });
-
+    // GL pointers come from epoxy (GL context management library used by GTK).
+    epoxy::load()?;
     Ok(())
 }
 
