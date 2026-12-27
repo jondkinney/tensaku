@@ -3208,7 +3208,9 @@ mod tests {
         assert!(gl_area.error().is_none());
         // SAFETY: the GTK GLArea's context is current on this thread.
         let renderer = unsafe {
-            femtovg::renderer::OpenGl::new_from_function(|s| epoxy::get_proc_addr(s) as *const _)
+            femtovg::renderer::OpenGl::new_from_function(|s| {
+                crate::epoxy::get_proc_addr(s) as *const _
+            })
         }
         .unwrap();
         let mut canvas = femtovg::Canvas::new(renderer).unwrap();

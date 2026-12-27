@@ -31,7 +31,7 @@ fn with_context<R>(f: impl FnOnce(&glow::Context) -> R) -> R {
     GL.with(|cell| {
         let mut slot = cell.borrow_mut();
         let ctx = slot.get_or_insert_with(|| unsafe {
-            glow::Context::from_loader_function(|s| epoxy::get_proc_addr(s) as *const _)
+            glow::Context::from_loader_function(|s| crate::epoxy::get_proc_addr(s) as *const _)
         });
         f(ctx)
     })

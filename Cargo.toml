@@ -51,7 +51,6 @@ chrono = "0.4.44"
 # 0.25.x that Tensaku has not been checked against.
 femtovg = "=0.25.0"
 libloading = "0.9"
-epoxy = "0.1.0"
 glow = "0.17.0"
 resource = "0.6.1"  # font emedding
 fontconfig = "0.10.2"  # font loading

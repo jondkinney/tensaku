@@ -162,7 +162,7 @@ fn fence() {
             // context is current (every call site sits inside
             // `GLAreaImpl::render`).
             let ctx = unsafe {
-                glow::Context::from_loader_function(|s| epoxy::get_proc_addr(s) as *const _)
+                glow::Context::from_loader_function(|s| crate::epoxy::get_proc_addr(s) as *const _)
             };
             *slot = Some(ctx);
         }
